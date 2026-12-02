@@ -12,6 +12,9 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="description" content="친구들과 함께 걷고 대화하는 3D 종로 야장 거리" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-title" content="야장월드" />
     <title>종로 야장 월드</title>
   </head>
   <body>
@@ -32,6 +35,7 @@
         <div class="field">
           <span>아바타 선택</span>
           <div id="avatar-list" class="avatar-list" role="radiogroup" aria-label="아바타 선택"></div>
+          <button id="btn-wardrobe-lobby" class="btn small wardrobe-btn" type="button">모자 · 목도리 꾸미기</button>
         </div>
 
         <div id="invite-info" class="invite-info hidden">
@@ -50,6 +54,10 @@
         <p id="secure-warning" class="secure-warning hidden">
           현재 주소가 HTTPS 가 아니어서 음성 채팅(마이크)을 사용할 수 없습니다. 이동/채팅은 가능합니다.
           음성까지 쓰려면 https:// 주소로 접속하세요.
+        </p>
+        <button id="btn-install" class="btn install-btn hidden" type="button">홈 화면에 앱으로 설치하기</button>
+        <p id="ios-install-tip" class="secure-warning hidden">
+          아이폰: Safari 아래 공유 버튼(□↑) → "홈 화면에 추가"를 누르면 앱처럼 쓸 수 있어요.
         </p>
         <p class="lobby-help">PC: WASD 이동 · Space 점프 · 마우스 드래그 시점 · E 상호작용 · T 눈덩이 · Enter 채팅<br />폰: 왼쪽 조이스틱 이동 · 오른쪽 드래그 시점 · 버튼으로 점프/눈싸움</p>
       </div>
@@ -78,6 +86,7 @@
           <div id="drunk-chip" class="wallet-chip drunk hidden" title="취기 (어묵 국물을 먹으면 깨요)"></div>
         </div>
         <div class="top-buttons">
+          <button id="btn-receipt" class="chip" type="button" title="오늘의 영수증">🧾</button>
           <button id="btn-invite" class="chip" type="button">초대 링크</button>
           <button id="btn-players" class="chip" type="button">접속자 <b id="player-count">1/4</b></button>
           <button id="btn-leave" class="chip danger" type="button">나가기</button>
@@ -116,6 +125,12 @@
         <button id="btn-photo" class="round-btn" type="button" title="기념사진">
           <span class="ico">📷</span><span class="lbl">사진</span>
         </button>
+        <button id="btn-album" class="round-btn" type="button" title="방 사진 앨범">
+          <span class="ico">🖼️</span><span class="lbl">앨범</span>
+        </button>
+        <button id="btn-wardrobe" class="round-btn" type="button" title="꾸미기">
+          <span class="ico">🎩</span><span class="lbl">꾸미기</span>
+        </button>
         <button id="btn-settings" class="round-btn" type="button" title="설정 (음악/그래픽)">
           <span class="ico">⚙️</span><span class="lbl">설정</span>
         </button>
@@ -142,6 +157,8 @@
           <button id="tb-bill" class="btn small" type="button">계산서</button>
           <button id="tb-roulette" class="btn small fun" type="button">누가 쏘나?</button>
           <button id="tb-rps" class="btn small fun" type="button">가위바위보</button>
+          <button id="tb-br31" class="btn small fun" type="button">31 게임</button>
+          <button id="tb-nunchi" class="btn small fun" type="button">눈치게임</button>
         </div>
       </div>
 
@@ -166,6 +183,12 @@
         <button id="karaoke-stop" class="btn small hidden" type="button">그만 부르기</button>
       </div>
 
+      <!-- 노래방 가사 -->
+      <div id="lyrics" class="hidden">
+        <div id="lyrics-now"></div>
+        <div id="lyrics-next"></div>
+      </div>
+
       <!-- 새해 카운트다운 -->
       <div id="countdown" class="hidden"></div>
       <div id="newyear-banner" class="hidden">
@@ -179,20 +202,21 @@
       <!-- 소리 재생 허용 (모바일 자동재생 차단 대응) -->
       <button id="btn-audio-unlock" class="hidden" type="button">🔈 친구 목소리 듣기 (터치)</button>
 
-      <!-- 알림 -->
-      <div id="toasts"></div>
-
-      <!-- 모달 -->
-      <div id="modal" class="hidden" role="dialog" aria-modal="true">
-        <div class="modal-card">
-          <div class="panel-head">
-            <b id="modal-title"></b>
-            <button class="icon-btn" id="modal-close" type="button" aria-label="닫기">✕</button>
-          </div>
-          <div id="modal-body"></div>
-        </div>
-      </div>
     </section>
+
+    <!-- 알림 -->
+    <div id="toasts"></div>
+
+    <!-- 모달 -->
+    <div id="modal" class="hidden" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="panel-head">
+          <b id="modal-title"></b>
+          <button class="icon-btn" id="modal-close" type="button" aria-label="닫기">✕</button>
+        </div>
+        <div id="modal-body"></div>
+      </div>
+    </div>
 
     <script type="module" src="/src/main.js"></script>
   </body>

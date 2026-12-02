@@ -217,6 +217,76 @@ async function main() {
   check('23. 지갑 복원 (저장된 123,456원)', r2.ok && r2.game?.money === 123456 && typeof r2.serverTime === 'number', `${r2.game?.money}원`);
   e2.socket.disconnect();
 
+  // 24. 채팅 기록 / 귓속말
+  const late = await connectBot('늦게온친구');
+  const rl2 = await new Promise((resolve) => late.socket.emit('room:join', { roomId: created.roomId, nickname: '늦게온친구', avatar: 'office', look: { hat: 'crown', scarf: 'pink' }, savedItems: ['crown'] }, resolve));
+  check('24. 늦게 온 친구도 채팅 기록을 받는다', rl2.ok && rl2.chat?.some((m) => m.text === '종로에서 만나자!'), `${rl2.chat?.length}개`);
+  check('    꾸미기 (저장된 왕관 + 분홍 목도리)', rl2.self?.look?.hat === 'crown' && rl2.self?.look?.scarf === 'pink', JSON.stringify(rl2.self?.look));
+  const fake = await new Promise((resolve) => b.socket.emit('player:equip', { hat: 'crown', scarf: 'blue' }, resolve));
+  check('    없는 아이템은 착용 불가 (왕관 → 없음)', fake.ok && fake.look.hat === 'none' && fake.look.scarf === 'blue');
+  const w = await emit(a, 'chat:whisper', { to: '늦게온친구', text: '비밀이야' });
+  await wait(250);
+  check('25. 귓속말 (받는 사람만)', w.ok && received(late, 'chat:whisper', (m) => m.text === '비밀이야') && !received(b, 'chat:whisper'));
+
+  // 26. 산타 선물
+  const sc = await emit(a, 'santa:call', {});
+  await wait(200);
+  const santa = b.inbox.find((m) => m.event === 'santa:start')?.data;
+  check('26. 산타 썰매 + 선물 8개', sc.ok && santa?.gifts?.length === 8);
+  const g0 = santa?.gifts?.[0];
+  if (g0) {
+    await wait(Math.max(0, g0.dropAt - Date.now() + 1100));
+    a.socket.emit('player:state', { x: g0.x, y: 0, z: g0.z, ry: 0, anim: 'idle' });
+    await wait(200);
+    const pick = await emit(a, 'gift:pick', { giftId: g0.id });
+    const again = await emit(b, 'gift:pick', { giftId: g0.id });
+    check('    선물 줍기 (먼저 주운 사람만)', pick.ok && pick.reward?.label && again.ok === false, pick.reward?.label);
+  }
+
+  // 27. 다트
+  a.socket.emit('player:state', { x: 12.2, y: 0, z: -47.5, ry: 0, anim: 'idle' });
+  await wait(200);
+  const dt = await emit(a, 'darts:result', { score: 125 });
+  check('27. 포차 다트 (125점 → 상금)', dt.ok && dt.prize === 10000, `상금 ${dt.prize}`);
+
+  // 28. 베스킨라빈스 31 (a, b 는 stall-1 에 앉아 있음)
+  const brs = await emit(a, 'br31:start', { tableId: 'stall-1' });
+  await wait(200);
+  let st = [...b.inbox].reverse().find((m) => m.event === 'br31:state')?.data;
+  let guard = 0;
+  while (st && guard++ < 40 && !received(a, 'br31:end')) {
+    const who = st.turnId === a.socket.id ? a : b;
+    await emit(who, 'br31:say', { roundId: st.roundId, n: 3 });
+    await wait(80);
+    st = [...b.inbox].reverse().find((m) => m.event === 'br31:state')?.data;
+  }
+  const brEnd = a.inbox.find((m) => m.event === 'br31:end')?.data;
+  check('28. 베스킨라빈스 31 (31 외친 사람 패배)', brs.ok && brEnd?.loser && brEnd.last.nums.includes(31), `${brEnd?.loser} 패배`);
+
+  // 29. 눈치게임
+  const ns = await emit(a, 'nunchi:start', { tableId: 'stall-1' });
+  await wait(200);
+  const nst = b.inbox.find((m) => m.event === 'nunchi:state')?.data;
+  await wait(Math.max(0, nst.startsAt - Date.now() + 200));
+  await emit(a, 'nunchi:press', { roundId: nst.roundId });
+  await wait(300);
+  const nEnd = b.inbox.find((m) => m.event === 'nunchi:end')?.data;
+  check('29. 눈치게임 (2명 중 못 외친 사람 패배)', ns.ok && nEnd?.losers?.[0] === '인천친구', `${nEnd?.losers} / ${nEnd?.reason}`);
+
+  // 30. 오늘의 영수증
+  const stats = await emit(a, 'stats:get', {});
+  const mine = stats.rows?.find((r) => r.nickname === '안산친구');
+  check('30. 오늘의 영수증 기록', stats.ok && mine?.paid === 10000 && mine?.darts === 125 && mine?.gifts >= 1, `결제 ${mine?.paid}, 다트 ${mine?.darts}, 선물 ${mine?.gifts}`);
+
+  // 31. 사진 앨범
+  const tinyJpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==';
+  const up = await (await fetch(`${BASE}/api/rooms/${created.roomId}/photos`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: '안산친구', data: tinyJpeg }) })).json();
+  const list = await (await fetch(`${BASE}/api/rooms/${created.roomId}/photos`)).json();
+  const img = await fetch(`${BASE}/api/rooms/${created.roomId}/photos/${up.id}.jpg`);
+  await wait(200);
+  check('31. 사진 앨범 (올리기/목록/보기/알림)', up.ok && list.photos?.[0]?.id === up.id && img.status === 200 && received(b, 'photo:new', (x) => x.id === up.id));
+  late.socket.disconnect();
+
   a.socket.disconnect();
   b.socket.disconnect();
   finish();

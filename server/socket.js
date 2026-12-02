@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import { registerSignaling } from './webrtc.js';
 import { createGame, gameSnapshot, onPlayerJoin, onPlayerLeave, registerGame, startGameLoop } from './game.js';
+import { sanitizeLook } from './party.js';
 
 function clampInt(value, def, min, max) {
   const n = Number.parseInt(value, 10);
@@ -14,7 +15,9 @@ const ROOM_TTL_MS = clampInt(process.env.ROOM_TTL_MINUTES, 30, 1, 1440) * 60_000
 
 export const AVATARS = ['santa', 'rudolph', 'padding', 'office', 'student', 'snowman'];
 const ANIMS = new Set(['idle', 'walk', 'run', 'sit', 'jump']);
-const ACTIONS = new Set(['wave', 'cheers', 'eat', 'look', 'dance', 'emote', 'photo']);
+const ACTIONS = new Set(['wave', 'cheers', 'eat', 'look', 'dance', 'emote', 'photo', 'pet', 'feed']);
+const CHAT_HISTORY = 30;
+const MAX_PHOTOS = 30;
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_ID_RE = /^[A-Z0-9]{4,12}$/;
 const SEAT_ID_RE = /^seat-[a-z0-9-]{1,24}$/;
@@ -36,7 +39,16 @@ function randomRoomId(len = 6) {
 }
 
 function makeRoom(id) {
-  const room = { id, players: new Map(), seats: new Map(), createdAt: Date.now(), emptySince: Date.now(), game: createGame() };
+  const room = {
+    id,
+    players: new Map(),
+    seats: new Map(),
+    createdAt: Date.now(),
+    emptySince: Date.now(),
+    game: createGame(),
+    chat: [],
+    photos: []
+  };
   rooms.set(id, room);
   return room;
 }
@@ -45,6 +57,29 @@ export function createRoom() {
   let id = randomRoomId();
   while (rooms.has(id)) id = randomRoomId();
   return makeRoom(id);
+}
+
+export function getRoom(id) {
+  return rooms.get(id) || null;
+}
+
+// ---------- 사진 앨범 (서버 메모리, 방마다 최근 30장) ----------
+export function addPhoto(roomId, { by, buf }) {
+  const room = rooms.get(roomId);
+  if (!room) return null;
+  const photo = { id: crypto.randomUUID().slice(0, 12), by: cleanText(by, 12) || '익명', ts: Date.now(), buf };
+  room.photos.push(photo);
+  while (room.photos.length > MAX_PHOTOS) room.photos.shift();
+  return photo;
+}
+
+export function listPhotos(roomId) {
+  const room = rooms.get(roomId);
+  return room ? room.photos.map((p) => ({ id: p.id, by: p.by, ts: p.ts })).reverse() : [];
+}
+
+export function getPhoto(roomId, photoId) {
+  return rooms.get(roomId)?.photos.find((p) => p.id === photoId) || null;
 }
 
 export function getRoomSummary(id) {
@@ -95,6 +130,7 @@ function publicPlayer(p) {
     ry: p.ry,
     anim: p.anim,
     dk: p.dk || 0,
+    look: p.look,
     seat: p.seat,
     mic: p.mic,
     joinedAt: p.joinedAt
@@ -203,7 +239,8 @@ export function setupSocket(io) {
 
         const others = [...room.players.values()].map(publicPlayer);
         room.players.set(socket.id, player);
-        onPlayerJoin(room, player, payload?.savedMoney);
+        onPlayerJoin(room, player, payload?.savedMoney, payload?.savedItems);
+        player.look = sanitizeLook(room.game, player.nickname, payload?.look);
         room.emptySince = null;
         socket.join(room.id);
         socket.data.roomId = room.id;
@@ -216,6 +253,8 @@ export function setupSocket(io) {
           players: others,
           seats: Object.fromEntries(room.seats),
           game: gameSnapshot(room, player),
+          chat: room.chat.slice(-CHAT_HISTORY),
+          photos: room.photos.length,
           serverTime: Date.now()
         });
         socket.to(room.id).emit('player:joined', publicPlayer(player));
@@ -260,13 +299,29 @@ export function setupSocket(io) {
         socket.emit('system:notice', { type: 'warn', message: '채팅을 너무 빠르게 보내고 있어요. 잠시 후 다시 보내 주세요.' });
         return;
       }
-      io.to(room.id).emit('chat:message', {
-        id: crypto.randomUUID(),
-        from: p.id,
-        nickname: p.nickname,
-        text,
-        ts: Date.now()
-      });
+      const message = { id: crypto.randomUUID(), from: p.id, nickname: p.nickname, text, ts: Date.now() };
+      room.chat.push(message);
+      while (room.chat.length > CHAT_HISTORY) room.chat.shift();
+      io.to(room.id).emit('chat:message', message);
+    });
+
+    // ----- 귓속말 (받는 사람과 보낸 사람만 보임) -----
+    socket.on('chat:whisper', (msg, ack) => {
+      const reply = typeof ack === 'function' ? ack : () => {};
+      const room = getRoom();
+      const p = room?.players.get(socket.id);
+      if (!p) return reply({ ok: false });
+      const text = cleanText(msg?.text, 200);
+      const toKey = cleanText(msg?.to, 40);
+      if (!text || !toKey) return reply({ ok: false, message: '받는 사람과 내용을 입력해 주세요.' });
+      if (!allowRate(chatTimes, 6, 5000)) return reply({ ok: false, message: '너무 빠르게 보내고 있어요.' });
+      const target = room.players.get(toKey) || [...room.players.values()].find((x) => x.nickname === toKey);
+      if (!target) return reply({ ok: false, message: `'${toKey}'님을 찾을 수 없어요.` });
+      if (target.id === p.id) return reply({ ok: false, message: '나에게는 귓속말을 보낼 수 없어요.' });
+      const out = { id: crypto.randomUUID(), from: p.id, fromName: p.nickname, to: target.id, toName: target.nickname, text, ts: Date.now() };
+      io.to(target.id).emit('chat:whisper', out);
+      socket.emit('chat:whisper', out);
+      reply({ ok: true });
     });
 
     // ----- 상호작용 (인사, 건배, 먹기, 구경) -----

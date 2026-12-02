@@ -25,10 +25,10 @@ export function toast(message, type = 'info', ms = 3200) {
 }
 
 // ---------- 채팅 ----------
-export function addChatLine({ nickname, text, self = false, system = false }) {
+export function addChatLine({ nickname, text, self = false, system = false, whisper = false }) {
   const log = $('#chat-log');
   const line = document.createElement('div');
-  line.className = `chat-line${self ? ' self' : ''}${system ? ' system' : ''}`;
+  line.className = `chat-line${self ? ' self' : ''}${system ? ' system' : ''}${whisper ? ' whisper' : ''}`;
   if (!system) {
     const who = document.createElement('span');
     who.className = 'who';
@@ -111,7 +111,7 @@ const VOICE_LABEL = {
 /**
  * @param {Array<{id:string,nickname:string,color:string,self:boolean,mic:boolean,voice:string,speaking:boolean,muted:boolean}>} list
  */
-export function renderPlayerList(list, { maxPlayers, onToggleMute }) {
+export function renderPlayerList(list, { maxPlayers, onToggleMute, onWhisper }) {
   $('#player-count').textContent = `${list.length}/${maxPlayers}`;
   const ul = $('#player-list');
   ul.textContent = '';
@@ -147,6 +147,14 @@ export function renderPlayerList(list, { maxPlayers, onToggleMute }) {
       mute.textContent = p.muted ? '음소거됨' : '음소거';
       mute.addEventListener('click', () => onToggleMute(p.id));
       li.appendChild(mute);
+      if (onWhisper) {
+        const wb = document.createElement('button');
+        wb.type = 'button';
+        wb.className = 'pl-whisper';
+        wb.textContent = '귓속말';
+        wb.addEventListener('click', () => onWhisper(p.nickname));
+        li.appendChild(wb);
+      }
     }
     ul.appendChild(li);
   }

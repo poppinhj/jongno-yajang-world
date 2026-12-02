@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
-import { setupSocket, createRoom, getRoomSummary, isValidRoomId, MAX_PLAYERS } from './socket.js';
+import { setupSocket, createRoom, getRoomSummary, isValidRoomId, MAX_PLAYERS, getRoom, addPhoto, listPhotos, getPhoto } from './socket.js';
 import { getIceServers, describeIceConfig } from './webrtc.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -27,7 +27,10 @@ const app = express();
 app.disable('x-powered-by');
 // Render / Railway / Nginx 같은 리버스 프록시 뒤에서 실제 프로토콜(https)을 인식
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '10kb' }));
+// 일반 API 는 작은 JSON 만, 사진 업로드는 크게 허용
+const smallJson = express.json({ limit: '10kb' });
+const photoJson = express.json({ limit: '900kb' });
+app.use((req, res, next) => (/^\/api\/rooms\/[^/]+\/photos$/.test(req.path) ? photoJson : smallJson)(req, res, next));
 
 // 기본 보안 헤더
 app.use((req, res, next) => {
@@ -83,6 +86,35 @@ app.get('/api/rooms/:id', (req, res) => {
   res.json(getRoomSummary(id));
 });
 
+// ---------- 사진 앨범 ----------
+app.post('/api/rooms/:id/photos', rateLimitCreate, (req, res) => {
+  const id = String(req.params.id || '').toUpperCase();
+  if (!isValidRoomId(id) || !getRoom(id)) return res.status(404).json({ error: 'NO_ROOM', message: '방이 없습니다.' });
+  const data = String(req.body?.data || '');
+  const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(data);
+  if (!m) return res.status(400).json({ error: 'BAD_IMAGE', message: 'JPEG 이미지만 올릴 수 있어요.' });
+  const buf = Buffer.from(m[1], 'base64');
+  if (buf.length > 650 * 1024 || buf[0] !== 0xff || buf[1] !== 0xd8) {
+    return res.status(400).json({ error: 'BAD_IMAGE', message: '사진이 너무 크거나 올바르지 않아요.' });
+  }
+  const photo = addPhoto(id, { by: req.body?.by, buf });
+  io.to(id).emit('photo:new', { id: photo.id, by: photo.by, ts: photo.ts });
+  res.json({ ok: true, id: photo.id });
+});
+
+app.get('/api/rooms/:id/photos', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ photos: listPhotos(String(req.params.id || '').toUpperCase()) });
+});
+
+app.get('/api/rooms/:id/photos/:photoId.jpg', (req, res) => {
+  const photo = getPhoto(String(req.params.id || '').toUpperCase(), String(req.params.photoId || ''));
+  if (!photo) return res.status(404).end();
+  res.setHeader('Content-Type', 'image/jpeg');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.end(photo.buf);
+});
+
 app.get('/api/ice', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
@@ -101,7 +133,9 @@ if (hasDist) {
       index: false,
       maxAge: '7d',
       setHeaders(res, filePath) {
-        if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+        // index.html / 서비스워커 / 매니페스트는 항상 최신 버전을 받도록
+        if (/\.(html|webmanifest)$/.test(filePath) || filePath.endsWith('sw.js')) res.setHeader('Cache-Control', 'no-cache');
+        if (filePath.endsWith('.webmanifest')) res.setHeader('Content-Type', 'application/manifest+json');
       }
     })
   );

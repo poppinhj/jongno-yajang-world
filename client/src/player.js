@@ -1,6 +1,7 @@
 // 종로 야장 월드 - 플레이어 (아바타 모델, 내 캐릭터 이동/카메라, 다른 플레이어 보간)
 import * as THREE from 'three';
 import { mergeChildren } from './world.js';
+import { SCARVES } from '../../shared/layout.js';
 
 const FONT = '"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
 
@@ -144,7 +145,7 @@ function angleLerp(a, b, t) {
 // 아바타 (3D 캐릭터)
 // ------------------------------------------------------------
 export class Avatar {
-  constructor(avatarId, nickname, { self = false, npc = false } = {}) {
+  constructor(avatarId, nickname, { self = false, npc = false, look = null } = {}) {
     this.def = avatarById(avatarId);
     this.nickname = nickname;
     this.root = new THREE.Group();
@@ -159,10 +160,87 @@ export class Avatar {
     this.time = 0;
     this.carry = null;
     this.dk = 0; // 취기 0~10
+    this.look = null;
+    this.customHat = null;
     this.build();
     this.nameTag = textSprite(nickname, { self, npc });
     this.nameTag.position.set(0, 2.2, 0);
     this.root.add(this.nameTag);
+    if (look) this.setLook(look);
+  }
+
+  /** 꾸미기 적용: { hat, scarf } */
+  setLook(look) {
+    if (!look) return;
+    const key = `${look.hat}|${look.scarf}`;
+    if (this.lookKey === key) return;
+    this.lookKey = key;
+    this.look = look;
+    const sc = SCARVES[look.scarf];
+    if (sc) {
+      this.scarf.material.color.setHex(sc.color);
+      this.scarf.visible = true;
+    }
+    if (this.customHat) {
+      this.body.remove(this.customHat);
+      this.customHat.traverse((o) => o.material?.dispose());
+      this.customHat = null;
+    }
+    const hat = look.hat || 'none';
+    this.headwear.visible = hat === 'none';
+    if (hat === 'none') return;
+    const g = new THREE.Group();
+    const add = (geo, color, opts) => {
+      const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color, emissive: opts?.emissive ?? 0 }));
+      if (opts?.pos) m.position.set(...opts.pos);
+      if (opts?.scale) m.scale.set(...opts.scale);
+      if (opts?.rot) m.rotation.set(...opts.rot);
+      g.add(m);
+    };
+    switch (hat) {
+      case 'beanie':
+        add(sharedGeo.sphere, 0xc62828, { pos: [0, 1.8, -0.02], scale: [0.48, 0.32, 0.48] });
+        add(sharedGeo.cyl, 0xffffff, { pos: [0, 1.72, 0], scale: [0.48, 0.07, 0.48] });
+        add(sharedGeo.sphere, 0xffffff, { pos: [0, 2.0, -0.02], scale: [0.13, 0.13, 0.13] });
+        break;
+      case 'cap':
+        add(sharedGeo.sphere, 0x1e63c6, { pos: [0, 1.81, -0.02], scale: [0.47, 0.26, 0.47] });
+        add(sharedGeo.box, 0x1e63c6, { pos: [0, 1.79, 0.24], scale: [0.32, 0.03, 0.22] });
+        break;
+      case 'earmuff':
+        add(sharedGeo.sphere, 0xff6fae, { pos: [0.22, 1.68, 0], scale: [0.14, 0.16, 0.12] });
+        add(sharedGeo.sphere, 0xff6fae, { pos: [-0.22, 1.68, 0], scale: [0.14, 0.16, 0.12] });
+        add(sharedGeo.box, 0x333333, { pos: [0, 1.92, 0], scale: [0.46, 0.04, 0.05] });
+        break;
+      case 'santa':
+        add(sharedGeo.cone, 0xd32f2f, { pos: [0.03, 2.0, -0.02], scale: [0.42, 0.42, 0.42], rot: [-0.2, 0, -0.25] });
+        add(sharedGeo.cyl, 0xffffff, { pos: [0, 1.84, 0], scale: [0.46, 0.08, 0.46] });
+        add(sharedGeo.sphere, 0xffffff, { pos: [0.11, 2.18, -0.07], scale: [0.11, 0.11, 0.11] });
+        break;
+      case 'antlers':
+        for (const s of [-1, 1]) {
+          add(sharedGeo.cyl, 0x6b4226, { pos: [s * 0.13, 1.98, 0], scale: [0.04, 0.32, 0.04], rot: [0, 0, s * -0.4] });
+          add(sharedGeo.cyl, 0x6b4226, { pos: [s * 0.24, 2.06, 0], scale: [0.03, 0.18, 0.03], rot: [0, 0, s * -1.1] });
+        }
+        add(sharedGeo.sphere, 0xff1a1a, { pos: [0, 1.66, 0.23], scale: [0.09, 0.09, 0.09], emissive: 0x660000 });
+        break;
+      case 'crown':
+        add(sharedGeo.cyl, 0xffc83d, { pos: [0, 1.9, 0], scale: [0.36, 0.14, 0.36], emissive: 0x3a2a00 });
+        for (let i = 0; i < 5; i++) {
+          const a = (i / 5) * Math.PI * 2;
+          add(sharedGeo.cone, 0xffc83d, { pos: [Math.sin(a) * 0.16, 2.02, Math.cos(a) * 0.16], scale: [0.07, 0.14, 0.07], emissive: 0x3a2a00 });
+        }
+        add(sharedGeo.sphere, 0xff2a5a, { pos: [0, 1.9, 0.18], scale: [0.06, 0.06, 0.03], emissive: 0x400010 });
+        break;
+      case 'party':
+        add(sharedGeo.cone, 0x7b4dff, { pos: [0, 2.03, 0], scale: [0.26, 0.42, 0.26], rot: [0, 0, 0.12] });
+        add(sharedGeo.sphere, 0xffd84f, { pos: [-0.03, 2.25, 0], scale: [0.09, 0.09, 0.09] });
+        break;
+      default:
+        break;
+    }
+    this.customHat = g;
+    this.body.add(g);
   }
 
   build() {
@@ -171,13 +249,18 @@ export class Avatar {
     // 팔/다리 피벗은 애니메이션을 위해 그대로 두고, 각 그룹 안의 메시만 합친다.
     this.glass.userData.keep = true;
     this.mic.userData.keep = true;
-    for (const g of [this.body, this.legL, this.legR, this.armL, this.armR]) mergeChildren(g);
+    this.scarf.userData.keep = true;
+    for (const g of [this.body, this.legL, this.legR, this.armL, this.armR, this.headwear]) mergeChildren(g);
   }
 
   buildParts() {
     const d = this.def;
     const b = this.body;
     const longCoat = d.id === 'padding';
+    // 기본 모자류 (꾸미기 모자를 쓰면 숨김)
+    const hw = new THREE.Group();
+    this.headwear = hw;
+    b.add(hw);
 
     // 다리
     this.legL = new THREE.Group();
@@ -219,30 +302,32 @@ export class Avatar {
     part(sharedGeo.sphere, 0xff9a9a, b, { pos: [0.13, 1.63, 0.16], scale: [0.06, 0.03, 0.03] });
     part(sharedGeo.sphere, 0xff9a9a, b, { pos: [-0.13, 1.63, 0.16], scale: [0.06, 0.03, 0.03] });
 
-    // 목도리 (겨울 분위기)
-    if (d.id !== 'office') {
-      const scarfColor = d.id === 'snowman' ? 0xd32f2f : d.id === 'santa' ? 0x2e7d32 : d.accent;
-      part(sharedGeo.cyl, scarfColor, b, { pos: [0, 1.47, 0], scale: [0.5, 0.1, 0.5] });
-    }
+    // 목도리 (겨울 분위기, 꾸미기로 색 변경)
+    const scarfColor = d.id === 'snowman' ? 0xd32f2f : d.id === 'santa' ? 0x2e7d32 : d.accent;
+    this.scarf = new THREE.Mesh(sharedGeo.cyl, new THREE.MeshLambertMaterial({ color: scarfColor }));
+    this.scarf.position.set(0, 1.47, 0);
+    this.scarf.scale.set(0.5, 0.1, 0.5);
+    this.scarf.visible = d.id !== 'office';
+    b.add(this.scarf);
 
     switch (d.id) {
       case 'santa':
-        part(sharedGeo.cone, 0xd32f2f, b, { pos: [0.03, 2.0, -0.02], scale: [0.42, 0.42, 0.42], rot: [-0.2, 0, -0.25] });
-        part(sharedGeo.cyl, 0xffffff, b, { pos: [0, 1.84, 0], scale: [0.46, 0.08, 0.46] });
-        part(sharedGeo.sphere, 0xffffff, b, { pos: [0.11, 2.18, -0.07], scale: [0.11, 0.11, 0.11] });
+        part(sharedGeo.cone, 0xd32f2f, hw, { pos: [0.03, 2.0, -0.02], scale: [0.42, 0.42, 0.42], rot: [-0.2, 0, -0.25] });
+        part(sharedGeo.cyl, 0xffffff, hw, { pos: [0, 1.84, 0], scale: [0.46, 0.08, 0.46] });
+        part(sharedGeo.sphere, 0xffffff, hw, { pos: [0.11, 2.18, -0.07], scale: [0.11, 0.11, 0.11] });
         part(sharedGeo.sphere, 0xffffff, b, { pos: [0, 1.55, 0.12], scale: [0.36, 0.26, 0.24] });
         part(sharedGeo.box, 0x111111, b, { pos: [0, 0.98, 0], scale: [0.62, 0.08, 0.62] });
         break;
       case 'rudolph':
         part(sharedGeo.sphere, 0xff1a1a, b, { pos: [0, 1.66, 0.23], scale: [0.1, 0.1, 0.1], emissive: 0x660000 });
         for (const s of [-1, 1]) {
-          part(sharedGeo.cyl, 0x6b4226, b, { pos: [s * 0.13, 1.98, 0], scale: [0.04, 0.32, 0.04], rot: [0, 0, s * -0.4] });
-          part(sharedGeo.cyl, 0x6b4226, b, { pos: [s * 0.24, 2.06, 0], scale: [0.03, 0.18, 0.03], rot: [0, 0, s * -1.1] });
+          part(sharedGeo.cyl, 0x6b4226, hw, { pos: [s * 0.13, 1.98, 0], scale: [0.04, 0.32, 0.04], rot: [0, 0, s * -0.4] });
+          part(sharedGeo.cyl, 0x6b4226, hw, { pos: [s * 0.24, 2.06, 0], scale: [0.03, 0.18, 0.03], rot: [0, 0, s * -1.1] });
         }
         break;
       case 'padding':
-        part(sharedGeo.sphere, 0x111318, b, { pos: [0, 1.78, -0.02], scale: [0.47, 0.32, 0.47] });
-        part(sharedGeo.sphere, 0xe8e8e8, b, { pos: [0, 1.98, -0.02], scale: [0.12, 0.12, 0.12] });
+        part(sharedGeo.sphere, 0x111318, hw, { pos: [0, 1.78, -0.02], scale: [0.47, 0.32, 0.47] });
+        part(sharedGeo.sphere, 0xe8e8e8, hw, { pos: [0, 1.98, -0.02], scale: [0.12, 0.12, 0.12] });
         break;
       case 'office':
         part(sharedGeo.box, d.accent, b, { pos: [0, 1.22, 0.27], scale: [0.07, 0.36, 0.02] });
@@ -251,7 +336,7 @@ export class Avatar {
         break;
       case 'student':
         part(sharedGeo.box, 0x34495e, b, { pos: [0, 1.15, -0.32], scale: [0.4, 0.46, 0.18] });
-        part(sharedGeo.sphere, d.accent, b, { pos: [0, 1.8, -0.02], scale: [0.47, 0.3, 0.47] });
+        part(sharedGeo.sphere, d.accent, hw, { pos: [0, 1.8, -0.02], scale: [0.47, 0.3, 0.47] });
         break;
       case 'imo':
         part(sharedGeo.box, d.apron, b, { pos: [0, 1.0, 0.27], scale: [0.5, 0.62, 0.04] });
@@ -273,8 +358,8 @@ export class Avatar {
         break;
       case 'snowman':
         part(sharedGeo.cone, 0xff8a2a, b, { pos: [0, 1.67, 0.3], scale: [0.07, 0.22, 0.07], rot: [Math.PI / 2, 0, 0] });
-        part(sharedGeo.cyl, 0x151515, b, { pos: [0, 2.02, 0], scale: [0.32, 0.3, 0.32] });
-        part(sharedGeo.cyl, 0x151515, b, { pos: [0, 1.88, 0], scale: [0.5, 0.03, 0.5] });
+        part(sharedGeo.cyl, 0x151515, hw, { pos: [0, 2.02, 0], scale: [0.32, 0.3, 0.32] });
+        part(sharedGeo.cyl, 0x151515, hw, { pos: [0, 1.88, 0], scale: [0.5, 0.03, 0.5] });
         for (const y of [1.25, 1.1, 0.95]) part(sharedGeo.sphere, 0x151515, b, { pos: [0, y, 0.3], scale: [0.06, 0.06, 0.04] });
         break;
       default:
@@ -598,7 +683,7 @@ export class RemotePlayer {
   constructor(info) {
     this.id = info.id;
     this.info = { ...info };
-    this.avatar = new Avatar(info.avatar, info.nickname);
+    this.avatar = new Avatar(info.avatar, info.nickname, { look: info.look });
     this.target = new THREE.Vector3(info.x || 0, info.y || 0, info.z || 0);
     this.targetYaw = info.ry || 0;
     this.avatar.root.position.copy(this.target);

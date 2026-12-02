@@ -2,6 +2,8 @@
 import * as UI from './ui.js';
 
 const PREF = 'jyw:prefs';
+// 입장 후 주소가 ?room=... 으로 바뀌므로 처음 주소의 테스트 옵션을 미리 기억한다
+const SANTA_TEST = new URLSearchParams(location.search).get('santa') === '1';
 
 export function loadPrefs() {
   try {
@@ -52,7 +54,7 @@ function toggle(checked, onChange) {
   return i;
 }
 
-export function openSettings({ audio, prefs, onPrefs, currentQuality }) {
+export function openSettings({ audio, prefs, onPrefs, currentQuality, onSantaCall }) {
   UI.openModal('설정', (body) => {
     body.appendChild(
       row('배경음악 (캐럴)', toggle(audio.settings.bgmOn, (v) => audio.setBgmEnabled(v)))
@@ -93,6 +95,17 @@ export function openSettings({ audio, prefs, onPrefs, currentQuality }) {
       UI.toast('그래픽 설정은 새로고침 후 적용됩니다. (같은 방으로 다시 들어와요)', 'info', 3500);
     });
     body.appendChild(row(`그래픽 품질 (현재: ${currentQuality === 'high' ? '높음' : '낮음'})`, sel));
+    if (onSantaCall && SANTA_TEST) {
+      const sb = document.createElement('button');
+      sb.type = 'button';
+      sb.className = 'btn small fun';
+      sb.textContent = '산타 부르기';
+      sb.addEventListener('click', () => {
+        UI.closeModal();
+        onSantaCall();
+      });
+      body.appendChild(row('크리스마스 이벤트 미리보기 (방마다 10분에 1번)', sb));
+    }
     const p = document.createElement('p');
     p.className = 'modal-desc small';
     p.textContent =
@@ -102,7 +115,7 @@ export function openSettings({ audio, prefs, onPrefs, currentQuality }) {
 }
 
 // ---------- 기념사진 ----------
-export async function takePhoto({ world, roomId, audio }) {
+export async function takePhoto({ world, roomId, audio, upload }) {
   audio?.sfx('shutter');
   const flash = UI.$('#hit-flash');
   flash.classList.remove('on');
@@ -148,6 +161,20 @@ export async function takePhoto({ world, roomId, audio }) {
     save.download = fileName;
     save.textContent = '사진 저장';
     actions.appendChild(save);
+    if (upload) {
+      const up = document.createElement('button');
+      up.type = 'button';
+      up.className = 'btn fun';
+      up.textContent = '방 앨범에 올리기';
+      up.addEventListener('click', async () => {
+        up.disabled = true;
+        up.textContent = '올리는 중...';
+        const ok = await upload(blob);
+        up.textContent = ok ? '올림 완료!' : '다시 시도';
+        up.disabled = ok;
+      });
+      actions.appendChild(up);
+    }
     const file = new File([blob], fileName, { type: 'image/jpeg' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       const share = document.createElement('button');

@@ -25,7 +25,18 @@ const FORWARD_EVENTS = [
   'rps:result',
   'karaoke:start',
   'karaoke:end',
-  'fireworks'
+  'fireworks',
+  'player:look',
+  'inventory',
+  'santa:start',
+  'gift:picked',
+  'darts:done',
+  'br31:state',
+  'br31:end',
+  'nunchi:state',
+  'nunchi:end',
+  'chat:whisper',
+  'photo:new'
 ];
 
 export class Network {
@@ -118,16 +129,16 @@ export class Network {
     });
   }
 
-  join({ roomId, nickname, avatar, savedMoney }) {
+  join({ roomId, nickname, avatar, savedMoney, savedItems, look }) {
     return new Promise((resolve, reject) => {
       if (!this.socket) this.connect();
-      this.socket.timeout(12000).emit('room:join', { roomId, nickname, avatar, savedMoney }, (err, res) => {
+      this.socket.timeout(12000).emit('room:join', { roomId, nickname, avatar, savedMoney, savedItems, look }, (err, res) => {
         if (err) {
           reject(new Error('서버 응답이 없습니다. 인터넷 연결과 서버 주소를 확인하세요.'));
           return;
         }
         if (res?.ok) {
-          this.joinParams = { roomId: res.roomId, nickname, avatar, savedMoney };
+          this.joinParams = { roomId: res.roomId, nickname, avatar, savedMoney, savedItems, look };
           this.joined = true;
           this.selfId = res.self.id;
           this.roomId = res.roomId;

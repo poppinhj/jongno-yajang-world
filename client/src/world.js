@@ -2,7 +2,7 @@
 // 모든 클라이언트가 같은 배치를 보도록 시드 고정 난수를 사용한다.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { MENU, STALLS, OUTDOOR_TABLES, TABLES, ATM, STAGE, FIREWORK_BOX, SNOWMAN, formatWon } from '../../shared/layout.js';
+import { MENU, STALLS, OUTDOOR_TABLES, TABLES, ATM, STAGE, FIREWORK_BOX, SNOWMAN, DARTBOARD, formatWon } from '../../shared/layout.js';
 
 export { STALLS };
 
@@ -887,6 +887,35 @@ export function createWorld(container, { quality = detectQuality() } = {}) {
   }
   const fireworkInfo = { kind: 'fireworks', name: '폭죽 상자', position: new THREE.Vector3(FIREWORK_BOX.x, 0, FIREWORK_BOX.z + 0.6) };
 
+  // ---------- 포차 다트판 (광장 오른쪽 벽) ----------
+  {
+    const c = makeCanvas(256, 256);
+    const g = c.getContext('2d');
+    const rings = [
+      [128, '#1b5e20'],
+      [90, '#f5f0e6'],
+      [58, '#c62828'],
+      [32, '#f5f0e6'],
+      [10, '#c62828']
+    ];
+    for (const [r, col] of rings) {
+      g.beginPath();
+      g.arc(128, 128, r, 0, Math.PI * 2);
+      g.fillStyle = col;
+      g.fill();
+    }
+    const boardMat = new THREE.MeshBasicMaterial({ map: canvasTexture(c), transparent: true });
+    const board = mesh(geo.plane, boardMat, staticRoot, { pos: [DARTBOARD.x - 0.06, DARTBOARD.y, DARTBOARD.z], scale: [1.1, 1.1, 1], rot: [0, -Math.PI / 2, 0] });
+    board.userData.dynamic = true;
+    mesh(geo.box, lambert(0x3a2a1a), staticRoot, { pos: [DARTBOARD.x - 0.03, DARTBOARD.y, DARTBOARD.z], scale: [0.04, 1.3, 1.3] });
+    const dm = new THREE.MeshBasicMaterial({ map: neonTexture('포차 다트 한 판!', '#6dff8a'), transparent: true });
+    const ds = mesh(geo.plane, dm, staticRoot, { pos: [DARTBOARD.x - 0.07, DARTBOARD.y + 1.0, DARTBOARD.z], scale: [2.2, 0.55, 1], rot: [0, -Math.PI / 2, 0] });
+    ds.userData.dynamic = true;
+    // 던지는 선
+    mesh(geo.plane, basic(0xffd84f), staticRoot, { pos: [DARTBOARD.throwAt.x - 0.6, 0.02, DARTBOARD.z], scale: [0.08, 1.6, 1], rot: [-Math.PI / 2, 0, 0] });
+  }
+  const dartInfo = { kind: 'darts', name: '포차 다트', position: new THREE.Vector3(DARTBOARD.throwAt.x, 0, DARTBOARD.throwAt.z) };
+
   // ---------- 광장 ATM ----------
   const atmInfo = { kind: 'atm', name: 'ATM', position: new THREE.Vector3(ATM.use.x, 0, ATM.use.z) };
   {
@@ -1195,6 +1224,7 @@ export function createWorld(container, { quality = detectQuality() } = {}) {
     atm: atmInfo,
     stage: stageInfo,
     fireworkBox: fireworkInfo,
+    dartboard: dartInfo,
     setStageActive,
     tables: TABLES
   };

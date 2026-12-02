@@ -140,6 +140,118 @@ export const EMOTES = [
 
 export const MAX_SAVED_MONEY = 2000000;
 
+// ---------- 아바타 꾸미기 ----------
+export const HATS = [
+  { id: 'none', name: '없음', free: true },
+  { id: 'beanie', name: '니트 모자', free: true },
+  { id: 'cap', name: '야구 모자', free: true },
+  { id: 'earmuff', name: '귀마개', free: true },
+  { id: 'santa', name: '산타 모자', free: false },
+  { id: 'antlers', name: '루돌프 뿔', free: false },
+  { id: 'crown', name: '왕관', free: false },
+  { id: 'party', name: '파티 고깔', free: false }
+];
+export const SCARVES = {
+  red: { name: '빨강', color: 0xd32f2f },
+  green: { name: '초록', color: 0x2e7d32 },
+  blue: { name: '파랑', color: 0x1e63c6 },
+  yellow: { name: '노랑', color: 0xf0c040 },
+  white: { name: '하양', color: 0xeeeeee },
+  pink: { name: '분홍', color: 0xff6fae }
+};
+export function isFreeHat(id) {
+  return !!HATS.find((h) => h.id === id && h.free);
+}
+export function hatById(id) {
+  return HATS.find((h) => h.id === id) || HATS[0];
+}
+
+// ---------- 포차 다트 (광장 오른쪽 건물 벽) ----------
+export const DARTBOARD = { x: 14.92, y: 1.7, z: -47.5, throwAt: { x: 12.2, z: -47.5 } };
+export function dartPrize(score) {
+  if (score >= 120) return 10000;
+  if (score >= 80) return 5000;
+  if (score >= 40) return 2000;
+  return 0;
+}
+
+// ---------- 길냥이 / 강아지 (서버 시간 기준으로 모두에게 같은 위치) ----------
+export const PETS = [
+  {
+    id: 'cat-cheese',
+    kind: 'cat',
+    name: '치즈냥',
+    color: 0xf0a030,
+    speed: 0.7,
+    path: [
+      { x: -2.2, z: 16 }, { x: -2.2, z: 6 }, { x: 2.0, z: 3 }, { x: 2.2, z: -9 }, { x: -1.8, z: -18 },
+      { x: -2.0, z: -33 }, { x: 0.5, z: -38 }, { x: 2.2, z: -24 }, { x: 1.8, z: 8 }
+    ]
+  },
+  {
+    id: 'dog-baekgu',
+    kind: 'dog',
+    name: '백구',
+    color: 0xf3eee2,
+    speed: 1.0,
+    path: [
+      { x: 0, z: -41.5 }, { x: -9, z: -44 }, { x: -11, z: -52 }, { x: -3, z: -56 }, { x: 4, z: -56.5 },
+      { x: 12, z: -52 }, { x: 11, z: -43 }, { x: 3, z: -42 }, { x: 0, z: -30 }, { x: 0, z: -41.5 }
+    ]
+  }
+];
+
+/** t(ms) 시점의 펫 위치: 경로를 따라 걷다가 각 지점에서 4초씩 쉬어 감 */
+export function petState(pet, tMs) {
+  const pts = pet.path;
+  const pause = 4;
+  const segs = [];
+  let total = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    const dur = len / pet.speed;
+    segs.push({ a, b, dur, start: total });
+    total += dur + pause;
+  }
+  let t = (tMs / 1000) % total;
+  for (const s of segs) {
+    if (t < s.start + s.dur) {
+      const k = Math.max(0, (t - s.start) / s.dur);
+      return { x: s.a.x + (s.b.x - s.a.x) * k, z: s.a.z + (s.b.z - s.a.z) * k, ry: Math.atan2(s.b.x - s.a.x, s.b.z - s.a.z), moving: true };
+    }
+    if (t < s.start + s.dur + pause) {
+      return { x: s.b.x, z: s.b.z, ry: Math.atan2(s.b.x - s.a.x, s.b.z - s.a.z), moving: false };
+    }
+  }
+  return { x: pts[0].x, z: pts[0].z, ry: 0, moving: false };
+}
+
+// ---------- 크리스마스 이브 산타 이벤트 ----------
+// 12월 24일 22:00 ~ 12월 25일 02:00 (KST) 사이, 매 정각과 30분에 산타 썰매가 지나가며 선물을 떨어뜨린다.
+export const SANTA_FLIGHT_MS = 14000;
+export function santaSlot(nowMs) {
+  const KST = 9 * 3600 * 1000;
+  const k = new Date(nowMs + KST);
+  const mon = k.getUTCMonth();
+  const day = k.getUTCDate();
+  const h = k.getUTCHours();
+  const inWindow = (mon === 11 && day === 24 && h >= 22) || (mon === 11 && day === 25 && h < 2);
+  if (!inWindow) return null;
+  return Math.floor(nowMs / (30 * 60 * 1000)); // 30분 단위 슬롯 번호
+}
+
+export const GIFT_REWARDS = [
+  { type: 'money', amount: 5000, weight: 30 },
+  { type: 'money', amount: 10000, weight: 25 },
+  { type: 'money', amount: 30000, weight: 8 },
+  { type: 'hat', item: 'santa', weight: 12 },
+  { type: 'hat', item: 'antlers', weight: 12 },
+  { type: 'hat', item: 'party', weight: 10 },
+  { type: 'hat', item: 'crown', weight: 3 }
+];
+
 export function inStage(x, z, margin = 0) {
   return Math.abs(x - STAGE.x) <= STAGE.w / 2 + margin && Math.abs(z - STAGE.z) <= STAGE.d / 2 + margin;
 }

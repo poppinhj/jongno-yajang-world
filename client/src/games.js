@@ -1,5 +1,5 @@
 // 종로 야장 월드 - 테이블 게임(누가 쏘나 룰렛, 가위바위보), 노래방, 이모티콘
-import { SONGS, songById } from '../../shared/songs.js';
+import { SONGS, songById, lyricAt } from '../../shared/songs.js';
 import { EMOTES, formatWon } from '../../shared/layout.js';
 import * as UI from './ui.js';
 
@@ -181,13 +181,21 @@ export class Games {
     banner.classList.remove('hidden');
     UI.$('#karaoke-stop').classList.toggle('hidden', !isMe);
     const endAt = performance.now() + Math.max(0, delaySec) * 1000 + e.duration;
+    const songStartPerf = performance.now() + delaySec * 1000;
+    const song = songById(e.songId);
+    const lyricsBox = UI.$('#lyrics');
+    lyricsBox.classList.remove('hidden');
     const tick = () => {
       const left = Math.max(0, Math.round((endAt - performance.now()) / 1000));
-      UI.$('#karaoke-text').textContent = `🎤 ${e.singerName}님 열창 중 · ${songById(e.songId)?.title || e.title} · ${left}초`;
+      UI.$('#karaoke-text').textContent = `🎤 ${e.singerName}님 열창 중 · ${song?.title || e.title} · ${left}초`;
+      const elapsed = (performance.now() - songStartPerf) / 1000;
+      const ly = lyricAt(song, elapsed);
+      UI.$('#lyrics-now').textContent = elapsed < 0 ? `전주 중... ${Math.ceil(-elapsed)}` : ly.now;
+      UI.$('#lyrics-next').textContent = ly.next;
     };
     tick();
     clearInterval(this.karaokeTimer);
-    this.karaokeTimer = setInterval(tick, 1000);
+    this.karaokeTimer = setInterval(tick, 250);
     this.getAvatar(e.singerId)?.playAction('sing', e.duration / 1000 + Math.max(0, delaySec));
     if (isMe) UI.toast('반주 시작! 마이크를 켜고 불러 보세요 🎤', 'info', 3500);
     UI.addChatLine({ system: true, text: `${e.singerName}님이 '${e.title}'을(를) 부릅니다!` });
@@ -197,6 +205,7 @@ export class Games {
     this.karaoke = null;
     clearInterval(this.karaokeTimer);
     UI.hide('#karaoke-banner');
+    UI.hide('#lyrics');
     this.audio?.endKaraoke();
     this.world.setStageActive(false);
     this.audio?.sfx('fanfare');

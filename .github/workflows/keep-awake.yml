@@ -1,0 +1,37 @@
+# 종로 야장 월드 - Render 무료 서버 깨워 두기
+# Render 무료 플랜은 15분 동안 접속이 없으면 잠들어 첫 접속에 50초 정도 걸립니다.
+# 이 워크플로가 10분마다 /health 를 호출해 서버를 깨워 둡니다.
+#
+# - 사이트 주소가 다르면: GitHub 저장소 → Settings → Secrets and variables → Actions → Variables 탭
+#   → New repository variable:  SITE_URL = https://내주소.onrender.com
+# - 시간대: 아래 cron 은 UTC 기준입니다. '8-17' = 한국시간 오후 5시 ~ 새벽 2시 59분.
+#   (공개 저장소는 무료 무제한, 비공개 저장소는 월 2,000분 무료 → 이 설정이면 약 1,800분 사용)
+#   하루 종일 깨워 두려면(공개 저장소 권장) '*/10 * * * *' 로 바꾸세요.
+# - 저장소에 60일 동안 활동이 없으면 GitHub 가 예약 실행을 자동으로 멈춥니다. (Actions 탭에서 다시 켜기)
+name: keep-awake
+
+on:
+  schedule:
+    - cron: '*/10 8-17 * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Ping server
+        env:
+          SITE_URL: ${{ vars.SITE_URL || 'https://jongno-yajang-world.onrender.com' }}
+        run: |
+          for i in 1 2 3; do
+            if curl -fsS --max-time 70 "$SITE_URL/health"; then
+              echo ""
+              echo "OK: $SITE_URL"
+              exit 0
+            fi
+            echo "retry $i ..."
+            sleep 10
+          done
+          echo "서버 응답 없음 (배포 중이거나 주소가 다를 수 있음)"
+          exit 0

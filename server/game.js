@@ -20,6 +20,7 @@ import {
   inStage
 } from '../shared/layout.js';
 import { songById, songDurationSec } from '../shared/songs.js';
+import { initParty, partySnapshot, restoreInventory, tickParty, registerParty, stat } from './party.js';
 
 const NPC_SPEED = 2.4;
 const TICK_MS = 100;
@@ -67,6 +68,12 @@ function pick(arr) {
 }
 
 export function createGame() {
+  const game = createBaseGame();
+  initParty(game);
+  return game;
+}
+
+function createBaseGame() {
   const now = Date.now();
   return {
     npcs: NPCS.map((d, i) => {
@@ -133,12 +140,14 @@ export function gameSnapshot(room, player) {
     tables: TABLES.map((t) => tableState(game, t.id)),
     money: game.wallets.get(player.nickname) ?? START_MONEY,
     atm: ATM,
-    karaoke: game.karaoke ? karaokePublic(game.karaoke) : null
+    karaoke: game.karaoke ? karaokePublic(game.karaoke) : null,
+    ...partySnapshot(room, player)
   };
 }
 
 /** 입장 시 지갑 설정: 서버에 기록이 없으면(서버 재시작 등) 기기에 저장된 금액으로 복원 */
-export function onPlayerJoin(room, player, savedMoney) {
+export function onPlayerJoin(room, player, savedMoney, savedItems) {
+  restoreInventory(room.game, player.nickname, savedItems);
   if (room.game.wallets.has(player.nickname)) return;
   const saved = Number(savedMoney);
   const money = savedMoney !== undefined && savedMoney !== null && Number.isFinite(saved) && saved >= 0 ? Math.min(MAX_SAVED_MONEY, Math.floor(saved)) : START_MONEY;
@@ -162,6 +171,7 @@ function endKaraoke(io, room, early) {
   let score = 72 + Math.floor(Math.random() * 27);
   if (singer?.mic) score = Math.min(100, score + 4);
   if (early) score = Math.max(40, score - 25);
+  stat(room.game, k.singerName, 'karaoke', score, 'max');
   const comment =
     score >= 98 ? '가수 데뷔해도 되겠어요!' : score >= 90 ? '완벽한 무대! 앙코르~' : score >= 80 ? '분위기 메이커 인정!' : '연습이 조금 더 필요해요 하하';
   io.to(room.id).emit('karaoke:end', { singerName: k.singerName, songId: k.songId, title: k.title, score, comment, early });
@@ -191,6 +201,7 @@ function resolveRps(io, room, round) {
     const win = RPS_BEATS[kinds[0]] === kinds[1] ? kinds[0] : kinds[1];
     winners = picks.filter((p) => p.pick === win).map((p) => p.name);
     losers = picks.filter((p) => p.pick !== win).map((p) => p.name);
+    for (const w of winners) stat(room.game, w, 'rpsWins');
   }
   io.to(room.id).emit('rps:result', { roundId: round.id, tableId: round.tableId, picks, draw, winners, losers });
 }
@@ -354,6 +365,7 @@ export function startGameLoop(io, rooms) {
       for (const npc of game.npcs) stepNpc(io, room, npc, dt, now);
       if (game.tick % 5 === 0) greetPlayers(io, room, now);
       if (game.karaoke && now > game.karaoke.endAt) endKaraoke(io, room, false);
+      tickParty(io, room, now);
       for (const round of [...game.rps.values()]) if (now > round.endsAt) resolveRps(io, room, round);
       if (game.tick % NPC_BROADCAST_EVERY === 0) {
         io.to(room.id).volatile.emit('npc:state', game.npcs.map(npcPublic));
@@ -388,6 +400,7 @@ function nearTable(p, table, range = 2.4) {
 }
 
 export function registerGame(io, socket, { getRoom, getSelf }) {
+  registerParty(io, socket, { getRoom, getSelf });
   const orderTimes = [];
   const eatTimes = [];
   const throwTimes = [];
@@ -431,6 +444,7 @@ export function registerGame(io, socket, { getRoom, getSelf }) {
     for (const it of items) {
       t.bill.push({ id: `b${game.seq++}`, menuId: it.menuId, name: MENU[it.menuId].name, price: MENU[it.menuId].price, by: p.nickname });
     }
+    stat(game, p.nickname, 'orders', items.length);
     const summary = summarizeItems(items);
     reply({ ok: true, orderId: order.id, summary });
     io.to(room.id).emit('order:event', { type: 'placed', tableId: table.id, by: p.nickname, summary });
@@ -452,6 +466,7 @@ export function registerGame(io, socket, { getRoom, getSelf }) {
     if (!dish) return reply({ ok: false, message: '테이블에 음식이 없어요. 의자에 앉아서 주문해 보세요!' });
     dish.bites -= 1;
     const left = dish.bites;
+    stat(game, p.nickname, MENU[dish.menuId]?.kind === 'drink' ? 'drinks' : 'bites');
     if (left <= 0) t.dishes = t.dishes.filter((d) => d !== dish);
     reply({ ok: true, menuId: dish.menuId, left, max: dish.maxBites });
     socket.to(room.id).emit('player:action', { id: p.id, nickname: p.nickname, type: 'eat', item: dish.menuId });
@@ -477,6 +492,7 @@ export function registerGame(io, socket, { getRoom, getSelf }) {
       return reply({ ok: false, message: `잔액이 부족해요! (지갑 ${money.toLocaleString('ko-KR')}원) 광장 ATM에서 돈을 찾으세요.` });
     }
     game.wallets.set(p.nickname, money - amount);
+    stat(game, p.nickname, 'paid', amount);
     const paidIds = new Set(items.map((b) => b.id));
     t.bill = t.bill.filter((b) => !paidIds.has(b.id));
     reply({ ok: true, amount, money: money - amount });
@@ -533,6 +549,7 @@ export function registerGame(io, socket, { getRoom, getSelf }) {
     if (Date.now() - last < 8000) return reply({ ok: false, message: '룰렛이 아직 돌아가는 중이에요!' });
     game.rouletteAt.set(table.id, Date.now());
     const winner = people[Math.floor(Math.random() * people.length)].nickname;
+    stat(game, winner, 'shots');
     const total = game.tables.get(table.id).bill.reduce((s, b) => s + b.price, 0);
     reply({ ok: true });
     io.to(room.id).emit('roulette:result', {
@@ -653,6 +670,7 @@ export function registerGame(io, socket, { getRoom, getSelf }) {
     const npc = game.npcs.find((n) => n.id === target);
     if (!player && !npc) return;
     if (target === p.id) return;
+    stat(game, p.nickname, 'snowHits');
     io.to(room.id).emit('snow:hit', {
       from: p.id,
       fromName: p.nickname,

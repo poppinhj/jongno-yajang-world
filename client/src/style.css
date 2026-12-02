@@ -493,13 +493,13 @@ input[type='text']:focus {
   top: calc(52px + var(--safe-top));
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   z-index: 16;
 }
 
 .round-btn {
-  width: 62px;
-  height: 56px;
+  width: 58px;
+  height: 48px;
   border-radius: 14px;
   border: 1px solid var(--line);
   background: var(--panel);
@@ -804,7 +804,7 @@ input[type='text']:focus {
 
 /* 알림 */
 #toasts {
-  position: absolute;
+  position: fixed;
   left: 50%;
   top: 32%;
   transform: translateX(-50%);
@@ -812,7 +812,7 @@ input[type='text']:focus {
   flex-direction: column;
   gap: 6px;
   align-items: center;
-  z-index: 40;
+  z-index: 110;
   pointer-events: none;
   width: min(92vw, 420px);
 }
@@ -854,13 +854,13 @@ input[type='text']:focus {
 
 /* 모달 */
 #modal {
-  position: absolute;
+  position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.55);
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 60;
+  z-index: 100;
   padding: 16px;
 }
 
@@ -1160,6 +1160,127 @@ a.btn {
   color: #fff;
 }
 
+/* ---------- 파티 기능: 꾸미기 / 앨범 / 다트 / 가사 / 설치 ---------- */
+.wardrobe-btn {
+  margin-top: 8px;
+  width: 100%;
+}
+
+.install-btn {
+  width: 100%;
+  margin-top: 10px;
+  background: linear-gradient(180deg, #2e7d32, #1b5e20);
+}
+
+.set-title {
+  display: block;
+  margin: 12px 0 6px;
+  font-size: 14px;
+}
+
+.chip-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 6px;
+}
+
+.pick-chip {
+  padding: 9px 6px;
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.pick-chip.on {
+  border-color: var(--gold);
+  background: rgba(255, 200, 97, 0.18);
+}
+
+.pick-chip.locked {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.album-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.album-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 11px;
+  text-decoration: none;
+}
+
+.album-item img {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: 8px;
+  background: #000;
+}
+
+.dart-canvas {
+  display: block;
+  margin: 6px auto;
+  width: min(300px, 80vw);
+  height: auto;
+  border-radius: 50%;
+  touch-action: manipulation;
+}
+
+.dart-btn {
+  display: block;
+  width: 100%;
+  font-size: 18px;
+  padding: 14px;
+}
+
+#lyrics {
+  position: absolute;
+  left: 50%;
+  bottom: calc(240px + var(--safe-bottom));
+  transform: translateX(-50%);
+  width: min(92vw, 620px);
+  text-align: center;
+  z-index: 21;
+  pointer-events: none;
+}
+
+#lyrics-now {
+  font-size: clamp(16px, 4.6vw, 26px);
+  font-weight: 900;
+  color: #fff;
+  text-shadow: 0 0 8px #ff4fa3, 0 2px 4px #000;
+}
+
+#lyrics-next {
+  margin-top: 4px;
+  font-size: clamp(12px, 3.4vw, 16px);
+  color: #d8d0ff;
+  text-shadow: 0 2px 4px #000;
+}
+
+.pl-whisper {
+  font-size: 12px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: rgba(123, 77, 255, 0.3);
+  cursor: pointer;
+}
+
+.chat-line.whisper {
+  background: rgba(123, 77, 255, 0.45);
+  color: #efe6ff;
+}
+
 /* 좁은 세로 화면: 지갑을 방 배지 아래로 */
 @media (max-width: 560px) {
   #topbar {
@@ -1177,6 +1298,11 @@ a.btn {
   #chat {
     top: calc(86px + var(--safe-top));
   }
+  #karaoke-banner {
+    top: auto;
+    bottom: calc(300px + var(--safe-bottom));
+    max-width: calc(100vw - 24px);
+  }
 }
 
 /* 가로 모드 스마트폰 */
@@ -1185,8 +1311,8 @@ a.btn {
     max-height: 22vh;
   }
   .round-btn {
-    width: 50px;
-    height: 42px;
+    width: 46px;
+    height: 40px;
   }
   #voice-bar {
     flex-direction: row;
