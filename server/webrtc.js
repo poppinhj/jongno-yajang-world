@@ -18,7 +18,41 @@ const DEFAULT_STUN = 'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302
  * - TURN_SECRET: coturn 의 static-auth-secret (시간 제한 자격 증명 자동 생성, 권장)
  * - TURN_USERNAME / TURN_CREDENTIAL: 고정 계정 방식 (Metered 등 외부 TURN 서비스)
  */
-export function getIceServers(userId = 'guest') {
+// Metered.ca 무료 TURN: METERED_APP(앱 이름) + METERED_API_KEY 만 넣으면 자격 증명을 자동으로 받아온다.
+let meteredCache = { at: 0, servers: null };
+
+function meteredHost() {
+  const app = String(process.env.METERED_APP || '').trim();
+  if (!app) return '';
+  return app.includes('.') ? app.replace(/^https?:\/\//, '').replace(/\/.*$/, '') : `${app}.metered.live`;
+}
+
+async function meteredServers() {
+  const host = meteredHost();
+  const key = process.env.METERED_API_KEY;
+  if (!host || !key) return [];
+  if (meteredCache.servers && Date.now() - meteredCache.at < 10 * 60 * 1000) return meteredCache.servers;
+  try {
+    const res = await fetch(`https://${host}/api/v1/turn/credentials?apiKey=${encodeURIComponent(key)}`, {
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const list = await res.json();
+    if (!Array.isArray(list)) throw new Error('응답 형식 오류');
+    meteredCache = { at: Date.now(), servers: list };
+    return list;
+  } catch (err) {
+    console.warn('[TURN] Metered 자격 증명을 받지 못했습니다:', err.message);
+    return meteredCache.servers || [];
+  }
+}
+
+/** STUN + 고정 TURN + Metered TURN 을 합친 목록 */
+export async function getIceServers(userId = 'guest') {
+  return [...getStaticIceServers(userId), ...(await meteredServers())];
+}
+
+export function getStaticIceServers(userId = 'guest') {
   const servers = [];
   const stun = list(process.env.STUN_URLS || DEFAULT_STUN);
   if (stun.length) servers.push({ urls: stun });
@@ -43,6 +77,9 @@ export function getIceServers(userId = 'guest') {
 export function describeIceConfig() {
   const turn = list(process.env.TURN_URLS);
   const stunCount = list(process.env.STUN_URLS || DEFAULT_STUN).length;
+  if (meteredHost() && process.env.METERED_API_KEY) {
+    return `STUN ${stunCount}개 + Metered TURN (${meteredHost()})${turn.length ? ` + TURN ${turn.length}개` : ''}`;
+  }
   if (!turn.length) {
     return `STUN ${stunCount}개, TURN 없음 (LTE/5G 등 일부 망에서는 음성 연결이 실패할 수 있음 → README 의 TURN 설정 참고)`;
   }

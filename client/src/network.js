@@ -19,7 +19,13 @@ const FORWARD_EVENTS = [
   'bill:paid',
   'wallet',
   'snow:throw',
-  'snow:hit'
+  'snow:hit',
+  'roulette:result',
+  'rps:round',
+  'rps:result',
+  'karaoke:start',
+  'karaoke:end',
+  'fireworks'
 ];
 
 export class Network {
@@ -112,16 +118,16 @@ export class Network {
     });
   }
 
-  join({ roomId, nickname, avatar }) {
+  join({ roomId, nickname, avatar, savedMoney }) {
     return new Promise((resolve, reject) => {
       if (!this.socket) this.connect();
-      this.socket.timeout(12000).emit('room:join', { roomId, nickname, avatar }, (err, res) => {
+      this.socket.timeout(12000).emit('room:join', { roomId, nickname, avatar, savedMoney }, (err, res) => {
         if (err) {
           reject(new Error('서버 응답이 없습니다. 인터넷 연결과 서버 주소를 확인하세요.'));
           return;
         }
         if (res?.ok) {
-          this.joinParams = { roomId: res.roomId, nickname, avatar };
+          this.joinParams = { roomId: res.roomId, nickname, avatar, savedMoney };
           this.joined = true;
           this.selfId = res.self.id;
           this.roomId = res.roomId;

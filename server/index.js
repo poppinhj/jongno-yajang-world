@@ -83,9 +83,14 @@ app.get('/api/rooms/:id', (req, res) => {
   res.json(getRoomSummary(id));
 });
 
-app.get('/api/ice', (req, res) => {
+app.get('/api/ice', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ iceServers: getIceServers(String(req.query.id || 'guest')) });
+  try {
+    res.json({ iceServers: await getIceServers(String(req.query.id || 'guest')) });
+  } catch (err) {
+    console.error('[ICE]', err);
+    res.json({ iceServers: [{ urls: ['stun:stun.l.google.com:19302'] }] });
+  }
 });
 
 // ---------- 정적 파일 (빌드 결과) ----------

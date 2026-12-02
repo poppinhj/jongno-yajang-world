@@ -1,7 +1,7 @@
 // 종로 야장 월드 - 멀티플레이 방 / 플레이어 상태 동기화 (Socket.IO)
 import crypto from 'node:crypto';
 import { registerSignaling } from './webrtc.js';
-import { createGame, gameSnapshot, onPlayerJoin, registerGame, startGameLoop } from './game.js';
+import { createGame, gameSnapshot, onPlayerJoin, onPlayerLeave, registerGame, startGameLoop } from './game.js';
 
 function clampInt(value, def, min, max) {
   const n = Number.parseInt(value, 10);
@@ -14,7 +14,7 @@ const ROOM_TTL_MS = clampInt(process.env.ROOM_TTL_MINUTES, 30, 1, 1440) * 60_000
 
 export const AVATARS = ['santa', 'rudolph', 'padding', 'office', 'student', 'snowman'];
 const ANIMS = new Set(['idle', 'walk', 'run', 'sit', 'jump']);
-const ACTIONS = new Set(['wave', 'cheers', 'eat', 'look', 'dance']);
+const ACTIONS = new Set(['wave', 'cheers', 'eat', 'look', 'dance', 'emote', 'photo']);
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_ID_RE = /^[A-Z0-9]{4,12}$/;
 const SEAT_ID_RE = /^seat-[a-z0-9-]{1,24}$/;
@@ -94,6 +94,7 @@ function publicPlayer(p) {
     z: p.z,
     ry: p.ry,
     anim: p.anim,
+    dk: p.dk || 0,
     seat: p.seat,
     mic: p.mic,
     joinedAt: p.joinedAt
@@ -150,6 +151,7 @@ export function setupSocket(io) {
       if (!room) return;
       const player = room.players.get(socket.id);
       if (player) {
+        onPlayerLeave(io, room, player);
         releaseSeat(room, player);
         room.players.delete(socket.id);
         socket.to(room.id).emit('player:left', { id: socket.id, nickname: player.nickname, reason });
@@ -201,7 +203,7 @@ export function setupSocket(io) {
 
         const others = [...room.players.values()].map(publicPlayer);
         room.players.set(socket.id, player);
-        onPlayerJoin(room, player);
+        onPlayerJoin(room, player, payload?.savedMoney);
         room.emptySince = null;
         socket.join(room.id);
         socket.data.roomId = room.id;
@@ -213,7 +215,8 @@ export function setupSocket(io) {
           self: publicPlayer(player),
           players: others,
           seats: Object.fromEntries(room.seats),
-          game: gameSnapshot(room, player)
+          game: gameSnapshot(room, player),
+          serverTime: Date.now()
         });
         socket.to(room.id).emit('player:joined', publicPlayer(player));
       } catch (err) {
@@ -234,13 +237,15 @@ export function setupSocket(io) {
       p.z = num(s.z, -WORLD_LIMIT, WORLD_LIMIT, p.z);
       p.ry = num(s.ry, -Math.PI * 4, Math.PI * 4, p.ry);
       p.anim = ANIMS.has(s.anim) ? s.anim : 'idle';
+      p.dk = Math.round(num(s.dk, 0, 10, 0));
       socket.to(room.id).volatile.emit('player:state', {
         id: p.id,
         x: p.x,
         y: p.y,
         z: p.z,
         ry: p.ry,
-        anim: p.anim
+        anim: p.anim,
+        dk: p.dk
       });
     });
 

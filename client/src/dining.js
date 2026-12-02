@@ -14,10 +14,12 @@ export class Dining {
   /**
    * @param {{ world: any, net: import('./network.js').Network, getSelfName: () => string }} opts
    */
-  constructor({ world, net, getSelfName }) {
+  constructor({ world, net, getSelfName, onMoney, audio }) {
     this.world = world;
     this.net = net;
     this.getSelfName = getSelfName;
+    this.onMoney = onMoney;
+    this.audio = audio;
     this.tables = new Map();
     this.meshes = new Map();
     this.money = 0;
@@ -42,6 +44,7 @@ export class Dining {
     this.money = money;
     const el = UI.$('#wallet-amount');
     if (el) el.textContent = formatWon(money);
+    this.onMoney?.(money);
   }
 
   dishCount(tableId) {
@@ -257,6 +260,7 @@ export class Dining {
     const res = await this.net.request('bill:pay', { tableId, mode });
     if (res?.ok) {
       this.setMoney(res.money);
+      this.audio?.sfx('cash');
       UI.closeModal();
       UI.toast(`${formatWon(res.amount)} 계산 완료! 남은 돈 ${formatWon(res.money)}`, 'info', 3000);
     } else {
@@ -269,12 +273,13 @@ export class Dining {
     const res = await this.net.request('table:eat', { tableId });
     if (!res?.ok) {
       UI.toast(res?.message || '먹을 수 없어요.', 'warn', 2200);
-      return false;
+      return null;
     }
     const m = MENU[res.menuId];
     avatar.playAction('eat', 1.4);
     avatar.say(res.left > 0 ? `${m.line} (${res.left}/${res.max})` : `${m.name} 다 먹었다! 배부르다~`, 3);
-    return true;
+    this.audio?.sfx(m.kind === 'drink' ? 'drink' : 'eat');
+    return res;
   }
 
   clear() {

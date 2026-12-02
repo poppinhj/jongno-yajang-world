@@ -75,6 +75,7 @@
             <span>방 <b id="room-label">-</b></span>
           </div>
           <div class="wallet-chip" title="내 지갑">지갑 <b id="wallet-amount">0원</b></div>
+          <div id="drunk-chip" class="wallet-chip drunk hidden" title="취기 (어묵 국물을 먹으면 깨요)"></div>
         </div>
         <div class="top-buttons">
           <button id="btn-invite" class="chip" type="button">초대 링크</button>
@@ -112,6 +113,12 @@
         <button id="btn-chat" class="round-btn" type="button" title="채팅">
           <span class="ico">💬</span><span class="lbl">채팅</span>
         </button>
+        <button id="btn-photo" class="round-btn" type="button" title="기념사진">
+          <span class="ico">📷</span><span class="lbl">사진</span>
+        </button>
+        <button id="btn-settings" class="round-btn" type="button" title="설정 (음악/그래픽)">
+          <span class="ico">⚙️</span><span class="lbl">설정</span>
+        </button>
       </div>
 
       <!-- 상호작용 안내 -->
@@ -133,6 +140,8 @@
           <button id="tb-order" class="btn small primary" type="button">주문하기</button>
           <button id="tb-eat" class="btn small" type="button">먹기 (0)</button>
           <button id="tb-bill" class="btn small" type="button">계산서</button>
+          <button id="tb-roulette" class="btn small fun" type="button">누가 쏘나?</button>
+          <button id="tb-rps" class="btn small fun" type="button">가위바위보</button>
         </div>
       </div>
 
@@ -145,6 +154,23 @@
         <button id="btn-dance" class="act-btn" type="button">춤</button>
         <button id="btn-snow" class="act-btn snow" type="button">눈덩이</button>
         <button id="btn-run" class="act-btn" type="button" aria-pressed="false">달리기</button>
+        <button id="btn-emote" class="act-btn" type="button">😊</button>
+      </div>
+
+      <!-- 이모티콘 선택 -->
+      <div id="emote-bar" class="hidden"></div>
+
+      <!-- 노래방 진행 배너 -->
+      <div id="karaoke-banner" class="hidden">
+        <span id="karaoke-text"></span>
+        <button id="karaoke-stop" class="btn small hidden" type="button">그만 부르기</button>
+      </div>
+
+      <!-- 새해 카운트다운 -->
+      <div id="countdown" class="hidden"></div>
+      <div id="newyear-banner" class="hidden">
+        <b>HAPPY NEW YEAR 2027</b>
+        <span>새해 복 많이 받으세요!</span>
       </div>
 
       <!-- 눈덩이 맞았을 때 화면 효과 -->

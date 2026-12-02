@@ -330,6 +330,25 @@ export class VoiceChat {
     return this.mutedPeers.has(peerId);
   }
 
+  /** 근거리 음성: 0~1 (아이폰 Safari 는 audio.volume 을 무시할 수 있음) */
+  setPeerVolume(peerId, volume) {
+    const peer = this.peers.get(peerId);
+    if (!peer?.audio) return;
+    const v = Math.max(0, Math.min(1, volume));
+    if (Math.abs((peer.audio.volume ?? 1) - v) > 0.02) {
+      try {
+        peer.audio.volume = v;
+      } catch {
+        /* 일부 브라우저는 설정 불가 */
+      }
+    }
+  }
+
+  anySpeaking() {
+    for (const [id, on] of this.speaking) if (on && id !== 'self') return true;
+    return false;
+  }
+
   // ---------- 말하는 중 표시 ----------
   attachAnalyser(id, stream) {
     if (!this.audioCtx) return;

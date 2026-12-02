@@ -7,7 +7,11 @@ import { VoiceChat } from './voice.js';
 import { NpcManager } from './npc.js';
 import { Dining } from './dining.js';
 import { SnowballSystem } from './snowball.js';
-import { MENU, formatWon, tableIdFromSeat, tableById } from '../../shared/layout.js';
+import { AudioManager } from './audio.js';
+import { Fireworks, NewYear } from './fx.js';
+import { Games } from './games.js';
+import { openSettings, takePhoto, loadPrefs, preferredQuality } from './settings.js';
+import { MENU, EMOTES, formatWon, tableIdFromSeat, tableById, inStage } from '../../shared/layout.js';
 import * as UI from './ui.js';
 
 const ROOM_RE = /^[A-Za-z0-9]{4,12}$/;
@@ -35,13 +39,25 @@ const state = {
   lastTime: performance.now(),
   elapsed: 0,
   speaking: new Map(),
-  throwReadyAt: 0
+  throwReadyAt: 0,
+  fireworks: null,
+  newYear: null,
+  games: null,
+  serverOffset: 0,
+  prefs: loadPrefs(),
+  proxTimer: 0,
+  hiccupTimer: 8
 };
+
+const audio = new AudioManager();
+const serverNow = () => Date.now() + state.serverOffset;
+const moneyKey = (nick) => `jyw:money:${nick}`;
 
 const voice = new VoiceChat(net, {
   onPeerState: () => renderPlayers(),
   onSpeaking: (id, active) => {
     state.speaking.set(id === 'self' ? state.selfId : id, active);
+    audio.duck(voice.anySpeaking());
     renderPlayers();
   },
   onNeedUnlock: () => UI.show('#btn-audio-unlock'),
@@ -165,6 +181,7 @@ function nextFrame() {
 
 async function enterRoom(roomId) {
   voice.unlockAudio(); // 반드시 사용자 클릭 안에서 호출
+  audio.unlock(); // 캐럴 배경음 / 효과음
   UI.hide('#lobby');
   UI.show('#loading');
   UI.$('#loading-text').textContent = '종로 야장 거리로 이동 중...';
@@ -173,10 +190,30 @@ async function enterRoom(roomId) {
   try {
     if (!state.world) {
       UI.show('#game'); // 캔버스 크기 계산을 위해 먼저 표시
-      state.world = createWorld(UI.$('#canvas-wrap'), { quality: detectQuality() });
+      state.world = createWorld(UI.$('#canvas-wrap'), { quality: preferredQuality(detectQuality) });
       state.npcs = new NpcManager(state.world);
-      state.dining = new Dining({ world: state.world, net, getSelfName: () => state.selfNickname });
+      state.dining = new Dining({
+        world: state.world,
+        net,
+        audio,
+        getSelfName: () => state.selfNickname,
+        onMoney: (m) => state.selfNickname && localStorage.setItem(moneyKey(state.selfNickname), String(m))
+      });
       state.snow = new SnowballSystem(state.world.scene);
+      state.fireworks = new Fireworks(state.world.scene, { quality: state.world.quality, audio });
+      state.newYear = new NewYear({ scene: state.world.scene, audio, fireworks: state.fireworks, serverNow });
+      state.games = new Games({
+        net,
+        audio,
+        world: state.world,
+        getSelfId: () => state.selfId,
+        getSelfName: () => state.selfNickname,
+        getAvatar: (id) => avatarOf(id),
+        getAvatarByName: (name) => {
+          for (const p of state.players.values()) if (p.nickname === name) return avatarOf(p.id);
+          return null;
+        }
+      });
       UI.hide('#game');
     }
   } catch (err) {
@@ -188,8 +225,10 @@ async function enterRoom(roomId) {
 
   net.connect();
   let res;
+  const nickname = UI.$('#nickname').value.trim();
+  const saved = localStorage.getItem(moneyKey(nickname));
   try {
-    res = await net.join({ roomId, nickname: UI.$('#nickname').value.trim(), avatar: state.avatarId });
+    res = await net.join({ roomId, nickname, avatar: state.avatarId, savedMoney: saved !== null ? Number(saved) : undefined });
   } catch (err) {
     UI.hide('#loading');
     UI.show('#lobby');
@@ -218,6 +257,7 @@ function onJoined(res, isRejoin) {
 
   state.selfId = res.self.id;
   state.selfNickname = res.self.nickname;
+  if (typeof res.serverTime === 'number') state.serverOffset = res.serverTime - Date.now();
   state.roomId = res.roomId;
   state.maxPlayers = res.maxPlayers;
   state.seatOwners = new Map(Object.entries(res.seats || {}));
@@ -245,6 +285,8 @@ function onJoined(res, isRejoin) {
   state.npcs.load(res.game?.npcs || []);
   state.dining.load(res.game || {});
   state.snow.clear();
+  state.fireworks.clear();
+  if (res.game?.karaoke) state.games.startKaraoke(res.game.karaoke, serverNow());
 
   // 음성: 내가 늦게 들어왔으므로 기존 사람들에게 연결 시작
   for (const p of res.players) voice.connectTo(p.id);
@@ -305,6 +347,15 @@ function leaveGame() {
   state.npcs?.clear();
   state.dining?.clear();
   state.snow?.clear();
+  state.fireworks?.clear();
+  if (state.games?.karaoke) {
+    state.games.karaoke = null;
+    clearInterval(state.games.karaokeTimer);
+    audio.endKaraoke();
+    state.world.setStageActive(false);
+    UI.hide('#karaoke-banner');
+  }
+  UI.hide('#emote-bar');
   if (state.local) {
     state.local.avatar.dispose();
     state.local = null;
@@ -392,6 +443,10 @@ net.on('player:action', (a) => {
     case 'cheers':
       r.avatar.playAction('cheers');
       r.avatar.say('건배! 🍻', 3);
+      if (state.local && distXZ(r.position, state.local.pos) < 8) audio.sfx('clink');
+      break;
+    case 'emote':
+      state.games.showRemoteEmote(r.avatar, a.item);
       break;
     case 'dance':
       r.avatar.playAction('dance', 4);
@@ -437,26 +492,51 @@ net.on('order:event', (e) => {
     UI.addChatLine({ system: true, text: `${e.by}님 주문: ${e.summary} (${table?.name || e.tableId})` });
   } else if (e.type === 'served') {
     UI.addChatLine({ system: true, text: `${table?.name || e.tableId}에 ${e.summary} 나왔습니다!` });
-    if (state.dining.currentTable === e.tableId) UI.toast(`${e.summary} 나왔어요! '먹기'를 눌러 보세요`, 'info', 3500);
+    if (state.dining.currentTable === e.tableId) {
+      UI.toast(`${e.summary} 나왔어요! '먹기'를 눌러 보세요`, 'info', 3500);
+      audio.sfx('serve');
+    }
   }
+  if (e.type === 'placed' && state.dining.currentTable === e.tableId) audio.sfx('sizzle');
 });
 
 net.on('bill:paid', (e) => {
   if (!state.inGame) return;
   const msg = `${e.payer}님이 ${e.tableName} ${formatWon(e.amount)} 계산${e.mode === 'all' ? ' (내가 쏜다!)' : ''}`;
   UI.addChatLine({ system: true, text: msg });
-  if (e.payer !== state.selfNickname) UI.toast(msg, 'info', 3000);
+  if (e.payer !== state.selfNickname) {
+    UI.toast(msg, 'info', 3000);
+    if (state.dining.currentTable === e.tableId) audio.sfx('cash');
+  }
+});
+
+// --- 룰렛 / 가위바위보 / 노래방 / 폭죽 ---
+net.on('roulette:result', (e) => {
+  if (!state.inGame) return;
+  if (state.dining.currentTable === e.tableId) state.games.showRoulette(e);
+  else UI.addChatLine({ system: true, text: `${e.tableName} 룰렛 결과: ${e.winner}님이 쏩니다!` });
+});
+net.on('rps:round', (e) => state.inGame && state.games.showRpsRound(e));
+net.on('rps:result', (e) => state.inGame && state.games.showRpsResult(e));
+net.on('karaoke:start', (e) => state.inGame && state.games.startKaraoke(e, serverNow()));
+net.on('karaoke:end', (e) => state.inGame && state.games.endKaraoke(e));
+net.on('fireworks', (e) => {
+  if (!state.inGame) return;
+  state.fireworks.show({ seed: e.seed, count: e.count });
+  UI.addChatLine({ system: true, text: `${e.by}님이 폭죽을 터뜨렸어요! 🎆` });
 });
 
 // --- 눈싸움 ---
 net.on('snow:throw', ({ id, o, d }) => {
   state.snow?.spawn({ o, d, ownerId: id, local: false });
   state.remotes.get(id)?.avatar.playAction('throw', 0.6);
+  if (state.local && Math.hypot(o[0] - state.local.pos.x, o[2] - state.local.pos.z) < 12) audio.sfx('throw');
 });
 
 net.on('snow:hit', (e) => {
   const av = avatarOf(e.target);
   av?.playAction('hit', 0.9);
+  if (e.target === state.selfId || e.from === state.selfId) audio.sfx('hit');
   if (e.target === state.selfId) {
     const flash = UI.$('#hit-flash');
     flash.classList.remove('on');
@@ -550,6 +630,12 @@ function findNearest() {
     consider(st, distXZ(local.pos, st.position), 2.4, { kind: 'stall', label: '구경하기', prompt: `구경하기 · ${st.name}` });
   }
   consider(world.atm, distXZ(local.pos, world.atm.position), 1.9, { kind: 'atm', label: '돈 찾기', prompt: 'ATM · 3만원 인출' });
+  consider(world.fireworkBox, distXZ(local.pos, world.fireworkBox.position), 2.2, { kind: 'fireworks', label: '폭죽!', prompt: '폭죽 터뜨리기 (모두에게 보여요)' });
+  if (inStage(local.pos.x, local.pos.z, 0.3)) {
+    const k = state.games.karaoke;
+    if (k && k.singerId === state.selfId) consider(world.stage, 0.01, 1, { kind: 'stageStop', label: '그만 부르기', prompt: '노래 중! 그만 부르려면 터치' });
+    else if (!k) consider(world.stage, 0.01, 1, { kind: 'stage', label: '노래 부르기', prompt: '노래자랑 무대 · 캐럴 반주로 노래 부르기' });
+  }
   const npc = state.npcs.nearest(local.pos, 2.4);
   if (npc) consider(npc.npc, npc.dist * 0.9, 2.4, { kind: 'npc', label: '말 걸기', prompt: `말 걸기 · ${npc.npc.name}` });
   return best;
@@ -578,7 +664,19 @@ async function interact() {
       break;
     }
     case 'eatTable':
-      await state.dining.eat(n.item.id, local.avatar);
+      afterEat(await state.dining.eat(n.item.id, local.avatar));
+      break;
+    case 'fireworks': {
+      const res = await net.request('fireworks:launch', {});
+      if (!res?.ok) UI.toast(res?.message || '폭죽을 터뜨릴 수 없어요.', 'warn', 2000);
+      else local.avatar.say('불꽃놀이 간다~!', 2);
+      break;
+    }
+    case 'stage':
+      state.games.openSongPicker();
+      break;
+    case 'stageStop':
+      state.games.stopKaraoke();
       break;
     case 'food': {
       const food = n.item;
@@ -595,6 +693,7 @@ async function interact() {
       const res = await net.request('atm:withdraw', {});
       if (res?.ok) {
         state.dining.setMoney(res.money);
+        audio.sfx('atm');
         local.avatar.say(`${formatWon(res.amount)} 인출! 오늘 내가 쏜다`, 3);
         UI.toast(`${formatWon(res.amount)} 인출! 잔액 ${formatWon(res.money)}`, 'info', 2500);
       } else {
@@ -652,10 +751,55 @@ function openBill() {
   state.dining.openBill(id);
 }
 
-function eatAtTable() {
+async function eatAtTable() {
   const id = currentTableId() || state.dining.nearestTableWithDishes(state.local.pos, 1.9)?.table.id;
   if (!id) return UI.toast('먹을 음식이 있는 테이블 가까이 가세요.', 'info', 2000);
-  state.dining.eat(id, state.local.avatar);
+  afterEat(await state.dining.eat(id, state.local.avatar));
+}
+
+// 취기: 술을 마시면 오르고, 어묵 국물·음식을 먹으면 내려감
+function afterEat(res) {
+  if (!res?.ok || !state.local) return;
+  const local = state.local;
+  const before = local.dk;
+  if (res.menuId === 'soju') local.dk += 1.5;
+  else if (res.menuId === 'beer') local.dk += 1;
+  else if (res.menuId === 'odeng') local.dk -= 2;
+  else local.dk -= 0.4;
+  local.dk = Math.max(0, Math.min(10, local.dk));
+  if (before < 3 && local.dk >= 3) UI.toast('알딱하게 취했어요~ (어묵 국물이나 음식을 먹으면 깨요)', 'warn', 3000);
+  if (before < 7 && local.dk >= 7) UI.toast('많이 취했어요! 화면이 빙글빙글...', 'warn', 3000);
+  if (before >= 3 && local.dk < 3) UI.toast('술이 깨고 있어요. 개운하다!', 'info', 2000);
+  updateDrunkChip();
+}
+
+function updateDrunkChip() {
+  const chip = UI.$('#drunk-chip');
+  const dk = Math.round(state.local?.dk || 0);
+  if (dk <= 0) {
+    chip.classList.add('hidden');
+    return;
+  }
+  chip.classList.remove('hidden');
+  const level = Math.ceil(dk / 2);
+  chip.textContent = `취기 ${'●'.repeat(level)}${'○'.repeat(5 - level)}`;
+}
+
+function toggleEmoteBar() {
+  const bar = UI.$('#emote-bar');
+  if (!bar.childElementCount) {
+    for (const em of EMOTES) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = em.text;
+      b.addEventListener('click', () => {
+        state.games.emote(em.id, state.local?.avatar);
+        bar.classList.add('hidden');
+      });
+      bar.appendChild(b);
+    }
+  }
+  bar.classList.toggle('hidden');
 }
 
 function standUp() {
@@ -690,6 +834,7 @@ function cheers() {
   if (!state.local) return;
   state.local.avatar.playAction('cheers');
   state.local.avatar.say('건배! 🍻', 3);
+  audio.sfx('clink');
   net.action('cheers');
 }
 
@@ -706,7 +851,7 @@ function jump() {
     standUp();
     return;
   }
-  state.local.jump();
+  if (state.local.jump()) audio.sfx('jump');
 }
 
 function throwSnow() {
@@ -718,6 +863,7 @@ function throwSnow() {
   const { o, d } = SnowballSystem.aim(local.pos, local.camYaw, local.camPitch);
   if (!local.seat) local.yaw = Math.atan2(d[0], d[2]);
   local.avatar.playAction('throw', 0.6);
+  audio.sfx('throw');
   state.snow.spawn({ o, d, ownerId: state.selfId, local: true });
   net.send('snow:throw', { o, d });
 }
@@ -768,6 +914,9 @@ const keyboard = new UI.Keyboard({
         break;
       case 'KeyM':
         toggleMic();
+        break;
+      case 'KeyP':
+        takePhoto({ world: state.world, roomId: state.roomId, audio });
         break;
       case 'Enter':
         e.preventDefault();
@@ -820,6 +969,14 @@ function bindButtons() {
   UI.$('#tb-order').addEventListener('click', openOrder);
   UI.$('#tb-eat').addEventListener('click', eatAtTable);
   UI.$('#tb-bill').addEventListener('click', openBill);
+  UI.$('#tb-roulette').addEventListener('click', () => currentTableId() && state.games.startRoulette(currentTableId()));
+  UI.$('#tb-rps').addEventListener('click', () => currentTableId() && state.games.startRps(currentTableId()));
+  UI.$('#btn-emote').addEventListener('click', toggleEmoteBar);
+  UI.$('#karaoke-stop').addEventListener('click', () => state.games.stopKaraoke());
+  UI.$('#btn-photo').addEventListener('click', () => state.world && takePhoto({ world: state.world, roomId: state.roomId, audio }));
+  UI.$('#btn-settings').addEventListener('click', () =>
+    openSettings({ audio, prefs: state.prefs, currentQuality: state.world?.quality, onPrefs: (p) => (state.prefs = p) })
+  );
   UI.$('#btn-mic').addEventListener('click', toggleMic);
   UI.$('#btn-speaker').addEventListener('click', () => {
     const muted = !voice.speakerMuted;
@@ -941,7 +1098,40 @@ function frame(now) {
     isBlocked: (x, z) => !world.isWalkable(x, z, 0),
     onHit: (id) => net.send('snow:hit', { target: id })
   });
+  state.fireworks.update(dt);
+  state.newYear.update(dt);
   world.update(dt, state.elapsed, local.pos);
+
+  // 취기는 시간이 지나면 서서히 깨고, 많이 취하면 딸꾹질
+  if (local.dk > 0) {
+    const before = Math.round(local.dk);
+    local.dk = Math.max(0, local.dk - dt / 45);
+    if (Math.round(local.dk) !== before) updateDrunkChip();
+    if (local.dk >= 6) {
+      state.hiccupTimer -= dt;
+      if (state.hiccupTimer <= 0) {
+        state.hiccupTimer = 6 + Math.random() * 6;
+        local.avatar.say('딸꾹!', 1.2);
+        audio.sfx('hiccup');
+      }
+    }
+  }
+
+  // 근거리 음성: 가까운 친구 목소리는 크게, 멀면 작게 (같은 테이블은 항상 크게)
+  state.proxTimer -= dt;
+  if (state.proxTimer <= 0) {
+    state.proxTimer = 0.3;
+    const myTable = currentTableId();
+    for (const r of state.remotes.values()) {
+      let v = 1;
+      if (state.prefs.proximity) {
+        const d = distXZ(local.pos, r.position);
+        v = Math.max(0.15, Math.min(1, 1.15 - d / 18));
+        if (myTable && state.seatOwners && [...state.seatOwners].some(([sid, pid]) => pid === r.id && tableIdFromSeat(sid) === myTable)) v = 1;
+      }
+      voice.setPeerVolume(r.id, v);
+    }
+  }
 
   state.nearest = findNearest();
   const n = state.nearest;
@@ -959,4 +1149,4 @@ initLobby();
 bindButtons();
 
 // 디버그/테스트용 (브라우저 콘솔에서 상태 확인)
-window.__jyw = { state, net, voice };
+window.__jyw = { state, net, voice, audio };

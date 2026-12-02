@@ -122,6 +122,37 @@ export const PATROL = [
 
 export const ATM = { x: -13.4, z: -47, use: { x: -12.3, z: -47 } };
 
+// 광장 노래자랑 무대 (사각형 안에 서 있으면 노래 시작 가능)
+export const STAGE = { x: 9, z: -55, w: 5, d: 3.2 };
+// 폭죽 상자
+export const FIREWORK_BOX = { x: -3.5, z: -45 };
+// 눈사람 위치
+export const SNOWMAN = { x: -8, z: -55.5 };
+
+export const EMOTES = [
+  { id: 'heart', text: '❤️' },
+  { id: 'lol', text: 'ㅋㅋㅋ' },
+  { id: 'clap', text: '👏' },
+  { id: 'yum', text: '😋' },
+  { id: 'cold', text: '🥶' },
+  { id: 'party', text: '🎉' }
+];
+
+export const MAX_SAVED_MONEY = 2000000;
+
+export function inStage(x, z, margin = 0) {
+  return Math.abs(x - STAGE.x) <= STAGE.w / 2 + margin && Math.abs(z - STAGE.z) <= STAGE.d / 2 + margin;
+}
+
+/** 다음 한국 시간(KST) 1월 1일 0시 (epoch ms). 1월 1일 당일에는 그날 0시를 돌려줌 */
+export function newYearTarget(nowMs) {
+  const KST = 9 * 3600 * 1000;
+  const k = new Date(nowMs + KST);
+  const thisYear = Date.UTC(k.getUTCFullYear(), 0, 1) - KST;
+  if (nowMs - thisYear < 24 * 3600 * 1000) return thisYear;
+  return Date.UTC(k.getUTCFullYear() + 1, 0, 1) - KST;
+}
+
 export function tableById(id) {
   return TABLES.find((t) => t.id === id) || null;
 }

@@ -12,10 +12,14 @@ import {
   ATM_COOLDOWN_MS,
   MAX_DISHES_PER_TABLE,
   MAX_ITEMS_PER_ORDER,
+  MAX_SAVED_MONEY,
+  FIREWORK_BOX,
   tableById,
   tableIdFromSeat,
-  summarizeItems
+  summarizeItems,
+  inStage
 } from '../shared/layout.js';
+import { songById, songDurationSec } from '../shared/songs.js';
 
 const NPC_SPEED = 2.4;
 const TICK_MS = 100;
@@ -86,6 +90,10 @@ export function createGame() {
     orders: [],
     wallets: new Map(), // nickname → 금액 (재접속해도 유지)
     atmTimes: new Map(),
+    karaoke: null,
+    rps: new Map(), // tableId → 진행 중인 가위바위보
+    rouletteAt: new Map(),
+    fireworksAt: 0,
     seq: 1,
     tick: 0
   };
@@ -124,12 +132,76 @@ export function gameSnapshot(room, player) {
     npcs: game.npcs.map(npcPublic),
     tables: TABLES.map((t) => tableState(game, t.id)),
     money: game.wallets.get(player.nickname) ?? START_MONEY,
-    atm: ATM
+    atm: ATM,
+    karaoke: game.karaoke ? karaokePublic(game.karaoke) : null
   };
 }
 
-export function onPlayerJoin(room, player) {
-  if (!room.game.wallets.has(player.nickname)) room.game.wallets.set(player.nickname, START_MONEY);
+/** 입장 시 지갑 설정: 서버에 기록이 없으면(서버 재시작 등) 기기에 저장된 금액으로 복원 */
+export function onPlayerJoin(room, player, savedMoney) {
+  if (room.game.wallets.has(player.nickname)) return;
+  const saved = Number(savedMoney);
+  const money = savedMoney !== undefined && savedMoney !== null && Number.isFinite(saved) && saved >= 0 ? Math.min(MAX_SAVED_MONEY, Math.floor(saved)) : START_MONEY;
+  room.game.wallets.set(player.nickname, money);
+}
+
+export function onPlayerLeave(io, room, player) {
+  const k = room.game?.karaoke;
+  if (k && k.singerId === player.id) endKaraoke(io, room, true);
+}
+
+function karaokePublic(k) {
+  return { singerId: k.singerId, singerName: k.singerName, songId: k.songId, title: k.title, startAt: k.startAt, duration: k.endAt - k.startAt };
+}
+
+function endKaraoke(io, room, early) {
+  const k = room.game.karaoke;
+  if (!k) return;
+  room.game.karaoke = null;
+  const singer = room.players.get(k.singerId);
+  let score = 72 + Math.floor(Math.random() * 27);
+  if (singer?.mic) score = Math.min(100, score + 4);
+  if (early) score = Math.max(40, score - 25);
+  const comment =
+    score >= 98 ? '가수 데뷔해도 되겠어요!' : score >= 90 ? '완벽한 무대! 앙코르~' : score >= 80 ? '분위기 메이커 인정!' : '연습이 조금 더 필요해요 하하';
+  io.to(room.id).emit('karaoke:end', { singerName: k.singerName, songId: k.songId, title: k.title, score, comment, early });
+  const npc = room.game.npcs[0];
+  if (npc) say(io, room, npc, score >= 90 ? `${k.singerName}님 브라보~! 최고예요!` : `${k.singerName}님 수고하셨어요~ 박수!`);
+}
+
+const RPS_BEATS = { rock: 'scissors', scissors: 'paper', paper: 'rock' };
+
+function resolveRps(io, room, round) {
+  room.game.rps.delete(round.tableId);
+  const picks = [];
+  for (const [id, name] of round.players) {
+    let pick = round.picks.get(id);
+    let auto = false;
+    if (!pick) {
+      pick = pickKey(RPS_BEATS);
+      auto = true;
+    }
+    picks.push({ id, name, pick, auto });
+  }
+  const kinds = [...new Set(picks.map((p) => p.pick))];
+  let draw = kinds.length !== 2;
+  let winners = [];
+  let losers = [];
+  if (!draw) {
+    const win = RPS_BEATS[kinds[0]] === kinds[1] ? kinds[0] : kinds[1];
+    winners = picks.filter((p) => p.pick === win).map((p) => p.name);
+    losers = picks.filter((p) => p.pick !== win).map((p) => p.name);
+  }
+  io.to(room.id).emit('rps:result', { roundId: round.id, tableId: round.tableId, picks, draw, winners, losers });
+}
+
+function pickKey(obj) {
+  const keys = Object.keys(obj);
+  return keys[Math.floor(Math.random() * keys.length)];
+}
+
+function seatedAt(room, tableId) {
+  return [...room.players.values()].filter((p) => tableIdFromSeat(p.seat) === tableId);
 }
 
 function emitTable(io, room, tableId) {
@@ -281,6 +353,8 @@ export function startGameLoop(io, rooms) {
       assignOrders(io, room);
       for (const npc of game.npcs) stepNpc(io, room, npc, dt, now);
       if (game.tick % 5 === 0) greetPlayers(io, room, now);
+      if (game.karaoke && now > game.karaoke.endAt) endKaraoke(io, room, false);
+      for (const round of [...game.rps.values()]) if (now > round.endsAt) resolveRps(io, room, round);
       if (game.tick % NPC_BROADCAST_EVERY === 0) {
         io.to(room.id).volatile.emit('npc:state', game.npcs.map(npcPublic));
       }
@@ -443,6 +517,119 @@ export function registerGame(io, socket, { getRoom, getSelf }) {
     npc.talkCooldown = now + 2500;
     if (!npc.task && !npc.path.length) npc.ry = Math.atan2(p.x - npc.x, p.z - npc.z);
     say(io, room, npc, pick(TALK_LINES)(p.nickname));
+  });
+
+  // 누가 쏘나 룰렛 { tableId }
+  socket.on('table:roulette', (data, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    const c = ctx();
+    if (!c) return reply({ ok: false });
+    const { room, p, game } = c;
+    const table = tableById(String(data?.tableId || ''));
+    if (!table || tableIdFromSeat(p.seat) !== table.id) return reply({ ok: false, message: '테이블에 앉아서 룰렛을 돌려 주세요.' });
+    const people = seatedAt(room, table.id);
+    if (people.length < 2) return reply({ ok: false, message: '같은 테이블에 2명 이상 앉아야 해요! 친구를 불러 보세요.' });
+    const last = game.rouletteAt.get(table.id) || 0;
+    if (Date.now() - last < 8000) return reply({ ok: false, message: '룰렛이 아직 돌아가는 중이에요!' });
+    game.rouletteAt.set(table.id, Date.now());
+    const winner = people[Math.floor(Math.random() * people.length)].nickname;
+    const total = game.tables.get(table.id).bill.reduce((s, b) => s + b.price, 0);
+    reply({ ok: true });
+    io.to(room.id).emit('roulette:result', {
+      tableId: table.id,
+      tableName: table.name,
+      names: people.map((x) => x.nickname),
+      winner,
+      total,
+      by: p.nickname,
+      spinMs: 3500
+    });
+  });
+
+  // 가위바위보 시작 { tableId }
+  socket.on('rps:start', (data, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    const c = ctx();
+    if (!c) return reply({ ok: false });
+    const { room, p, game } = c;
+    const table = tableById(String(data?.tableId || ''));
+    if (!table || tableIdFromSeat(p.seat) !== table.id) return reply({ ok: false, message: '테이블에 앉아서 시작해 주세요.' });
+    const people = seatedAt(room, table.id);
+    if (people.length < 2) return reply({ ok: false, message: '같은 테이블에 2명 이상 앉아야 해요!' });
+    if (game.rps.has(table.id)) return reply({ ok: false, message: '이미 가위바위보 중이에요!' });
+    const round = {
+      id: game.seq++,
+      tableId: table.id,
+      players: new Map(people.map((x) => [x.id, x.nickname])),
+      picks: new Map(),
+      endsAt: Date.now() + 9000
+    };
+    game.rps.set(table.id, round);
+    reply({ ok: true, roundId: round.id });
+    io.to(room.id).emit('rps:round', {
+      roundId: round.id,
+      tableId: table.id,
+      tableName: table.name,
+      players: [...round.players].map(([id, name]) => ({ id, name })),
+      seconds: 9,
+      by: p.nickname
+    });
+  });
+
+  socket.on('rps:pick', (data, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    const c = ctx();
+    if (!c) return reply({ ok: false });
+    const { room, p, game } = c;
+    const round = [...game.rps.values()].find((r) => r.id === Number(data?.roundId));
+    if (!round || !round.players.has(p.id)) return reply({ ok: false, message: '참가 중인 가위바위보가 없어요.' });
+    if (!RPS_BEATS[data?.pick]) return reply({ ok: false });
+    round.picks.set(p.id, data.pick);
+    reply({ ok: true });
+    if (round.picks.size === round.players.size) resolveRps(io, room, round);
+  });
+
+  // 노래방 { songId }
+  socket.on('karaoke:start', (data, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    const c = ctx();
+    if (!c) return reply({ ok: false });
+    const { room, p, game } = c;
+    if (!inStage(p.x, p.z, 0.8)) return reply({ ok: false, message: '광장 노래자랑 무대 위에서 불러 주세요.' });
+    if (game.karaoke) return reply({ ok: false, message: `${game.karaoke.singerName}님이 노래 중이에요. 끝나면 불러 주세요!` });
+    const song = songById(String(data?.songId || ''));
+    if (!song) return reply({ ok: false, message: '없는 곡입니다.' });
+    const startAt = Date.now() + 2000;
+    game.karaoke = {
+      singerId: p.id,
+      singerName: p.nickname,
+      songId: song.id,
+      title: song.title,
+      startAt,
+      endAt: startAt + Math.round(songDurationSec(song) * 1000) + 500
+    };
+    reply({ ok: true });
+    io.to(room.id).emit('karaoke:start', karaokePublic(game.karaoke));
+  });
+
+  socket.on('karaoke:stop', () => {
+    const c = ctx();
+    if (!c) return;
+    if (c.game.karaoke && c.game.karaoke.singerId === c.p.id) endKaraoke(io, c.room, true);
+  });
+
+  // 폭죽
+  socket.on('fireworks:launch', (data, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    const c = ctx();
+    if (!c) return reply({ ok: false });
+    const { room, p, game } = c;
+    if (Math.hypot(p.x - FIREWORK_BOX.x, p.z - FIREWORK_BOX.z) > 3) return reply({ ok: false, message: '폭죽 상자 앞에서 터뜨려 주세요.' });
+    const now = Date.now();
+    if (now - game.fireworksAt < 4000) return reply({ ok: false, message: '폭죽 장전 중... 잠시만요!' });
+    game.fireworksAt = now;
+    reply({ ok: true });
+    io.to(room.id).emit('fireworks', { by: p.nickname, seed: Math.floor(Math.random() * 1e9), count: 4 });
   });
 
   // 눈싸움: 던지기 { o:[x,y,z], d:[x,y,z] }

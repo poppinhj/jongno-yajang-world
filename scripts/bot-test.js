@@ -160,6 +160,63 @@ async function main() {
   await wait(250);
   check('17. 점프 동기화', received(b, 'player:state', (s) => s.id === a.socket.id && s.anim === 'jump' && s.y === 1.2));
 
+  // 18. 누가 쏘나 룰렛 / 가위바위보 (같은 테이블 2명)
+  const solo = await emit(a, 'table:roulette', { tableId: 'stall-1' });
+  check('18. 혼자서는 룰렛 불가', solo.ok === false, solo.message);
+  await new Promise((r) => b.socket.emit('seat:sit', { seatId: 'seat-stall-1-1' }, r));
+  const rl = await emit(a, 'table:roulette', { tableId: 'stall-1' });
+  await wait(250);
+  const rlEvt = b.inbox.find((m) => m.event === 'roulette:result')?.data;
+  check('    누가 쏘나 룰렛 (2명 중 1명 당첨)', rl.ok === true && rlEvt && rlEvt.names.length === 2 && rlEvt.names.includes(rlEvt.winner), rlEvt?.winner);
+  const rps = await emit(b, 'rps:start', { tableId: 'stall-1' });
+  await wait(200);
+  const round = a.inbox.find((m) => m.event === 'rps:round')?.data;
+  await emit(a, 'rps:pick', { roundId: round?.roundId, pick: 'rock' });
+  await emit(b, 'rps:pick', { roundId: round?.roundId, pick: 'scissors' });
+  await wait(250);
+  const rpsRes = a.inbox.find((m) => m.event === 'rps:result')?.data;
+  check('19. 가위바위보 (바위 vs 가위 → 바위 승)', rps.ok && rpsRes && !rpsRes.draw && rpsRes.winners[0] === '안산친구' && rpsRes.losers[0] === '인천친구');
+
+  // 20. 노래방
+  const kFar = await emit(a, 'karaoke:start', { songId: 'jingle' });
+  check('20. 무대 밖에서는 노래 불가', kFar.ok === false, kFar.message);
+  a.socket.emit('player:state', { x: 9, y: 0, z: -55, ry: 0, anim: 'idle' });
+  await wait(150);
+  const k = await emit(a, 'karaoke:start', { songId: 'jingle' });
+  await wait(200);
+  const kEvt = b.inbox.find((m) => m.event === 'karaoke:start')?.data;
+  check('    노래방 시작 (모두에게 같은 시작 시각 전달)', k.ok === true && kEvt?.songId === 'jingle' && kEvt.duration > 20000, `${kEvt?.title} ${Math.round((kEvt?.duration || 0) / 1000)}초`);
+  a.socket.emit('karaoke:stop');
+  await wait(250);
+  const kEnd = b.inbox.find((m) => m.event === 'karaoke:end')?.data;
+  check('    노래 끝 → 점수 발표', typeof kEnd?.score === 'number', `${kEnd?.score}점 ${kEnd?.comment}`);
+
+  // 21. 폭죽
+  a.socket.emit('player:state', { x: -3.5, y: 0, z: -44, ry: 0, anim: 'idle' });
+  await wait(150);
+  const fw = await emit(a, 'fireworks:launch', {});
+  await wait(200);
+  check('21. 폭죽 터뜨리기 (모두에게 같은 불꽃)', fw.ok === true && received(b, 'fireworks', (f) => f.by === '안산친구' && typeof f.seed === 'number'));
+
+  // 22. 이모티콘 / 취기 동기화
+  a.socket.emit('player:action', { type: 'emote', item: 'heart' });
+  await wait(150);
+  // 위치 패킷은 volatile(밀리면 버림) 이라 실제 게임처럼 여러 번 보낸다
+  for (let i = 0; i < 3; i++) {
+    a.socket.emit('player:state', { x: 0, y: 0, z: 0, ry: 0, anim: 'idle', dk: 6 });
+    await wait(100);
+  }
+  await wait(150);
+  check('22. 이모티콘 동기화', received(b, 'player:action', (x) => x.type === 'emote' && x.item === 'heart'));
+  check('    취기 동기화', received(b, 'player:state', (s) => s.id === a.socket.id && s.dk === 6), JSON.stringify([...b.inbox].reverse().find((m) => m.event === 'player:state')?.data));
+
+  // 23. 지갑 복원 (서버 재시작 후에도 기기에 저장된 금액 유지)
+  const room2 = await (await fetch(`${BASE}/api/rooms`, { method: 'POST' })).json();
+  const e2 = await connectBot('복원테스트');
+  const r2 = await new Promise((resolve) => e2.socket.emit('room:join', { roomId: room2.roomId, nickname: '복원테스트', avatar: 'santa', savedMoney: 123456 }, resolve));
+  check('23. 지갑 복원 (저장된 123,456원)', r2.ok && r2.game?.money === 123456 && typeof r2.serverTime === 'number', `${r2.game?.money}원`);
+  e2.socket.disconnect();
+
   a.socket.disconnect();
   b.socket.disconnect();
   finish();

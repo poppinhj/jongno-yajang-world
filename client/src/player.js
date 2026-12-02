@@ -1,5 +1,6 @@
 // 종로 야장 월드 - 플레이어 (아바타 모델, 내 캐릭터 이동/카메라, 다른 플레이어 보간)
 import * as THREE from 'three';
+import { mergeChildren } from './world.js';
 
 const FONT = '"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
 
@@ -35,11 +36,12 @@ const sharedGeo = {
   torso: new THREE.CylinderGeometry(0.26, 0.31, 1, 14)
 };
 
+// 아바타 하나 안에서 같은 색 재질을 공유해 병합(드로우콜 절감)이 가능하도록 한다.
+let currentMats = new Map();
 function part(geo, color, parent, { pos, scale, rot, emissive } = {}) {
-  const m = new THREE.Mesh(
-    geo,
-    new THREE.MeshLambertMaterial({ color, emissive: emissive ?? 0x000000 })
-  );
+  const key = `${color}|${emissive ?? 0}`;
+  if (!currentMats.has(key)) currentMats.set(key, new THREE.MeshLambertMaterial({ color, emissive: emissive ?? 0x000000 }));
+  const m = new THREE.Mesh(geo, currentMats.get(key));
   if (pos) m.position.set(...pos);
   if (scale) m.scale.set(...scale);
   if (rot) m.rotation.set(...rot);
@@ -156,6 +158,7 @@ export class Avatar {
     this.bubbleUntil = 0;
     this.time = 0;
     this.carry = null;
+    this.dk = 0; // 취기 0~10
     this.build();
     this.nameTag = textSprite(nickname, { self, npc });
     this.nameTag.position.set(0, 2.2, 0);
@@ -163,6 +166,15 @@ export class Avatar {
   }
 
   build() {
+    currentMats = new Map();
+    this.buildParts();
+    // 팔/다리 피벗은 애니메이션을 위해 그대로 두고, 각 그룹 안의 메시만 합친다.
+    this.glass.userData.keep = true;
+    this.mic.userData.keep = true;
+    for (const g of [this.body, this.legL, this.legR, this.armL, this.armR]) mergeChildren(g);
+  }
+
+  buildParts() {
     const d = this.def;
     const b = this.body;
     const longCoat = d.id === 'padding';
@@ -196,6 +208,9 @@ export class Avatar {
     // 건배용 잔 (평소엔 숨김)
     this.glass = part(sharedGeo.cyl, 0x2f9e4f, this.armR, { pos: [0, -0.68, 0.05], scale: [0.09, 0.14, 0.09], emissive: 0x0a3a14 });
     this.glass.visible = false;
+    // 노래방 마이크 (평소엔 숨김)
+    this.mic = part(sharedGeo.sphere, 0x222222, this.armR, { pos: [0, -0.72, 0.08], scale: [0.11, 0.13, 0.11], emissive: 0x050505 });
+    this.mic.visible = false;
 
     // 머리
     part(sharedGeo.sphere, d.skin, b, { pos: [0, 1.68, 0], scale: [0.44, 0.44, 0.44] });
@@ -353,9 +368,16 @@ export class Avatar {
 
     if (this.action && this.time > this.actionUntil) this.action = null;
     this.glass.visible = this.action === 'cheers';
+    this.mic.visible = this.action === 'sing';
     let bodySpin = 0;
     let lean = 0;
-    if (this.action === 'dance') {
+    if (this.action === 'sing') {
+      armRx = -2.25 + Math.sin(this.time * 3) * 0.08;
+      armRz = 0.35;
+      armLx = -1.6 + Math.sin(this.time * 4) * 0.5;
+      armLz = 0.5;
+      bodySpin = Math.sin(this.time * 1.8) * 0.25;
+    } else if (this.action === 'dance') {
       armLx = -2.7 + Math.sin(this.time * 9) * 0.5;
       armRx = -2.7 + Math.cos(this.time * 9) * 0.5;
       armLz = 0.3;
@@ -394,6 +416,9 @@ export class Avatar {
     this.body.position.y += (targetY - this.body.position.y) * k;
     this.body.rotation.y += (bodySpin - this.body.rotation.y) * k;
     this.body.rotation.x += (lean - this.body.rotation.x) * k;
+    // 취하면 비틀비틀
+    const sway = this.dk >= 2 ? Math.sin(this.time * 2.1) * this.dk * 0.028 : 0;
+    this.body.rotation.z += (sway - this.body.rotation.z) * k;
 
     if (this.bubble && this.time > this.bubbleUntil) {
       this.root.remove(this.bubble);
@@ -432,6 +457,8 @@ export class LocalPlayer {
     this.seat = null;
     this.vy = 0;
     this.grounded = true;
+    this.dk = 0;
+    this._t = 0;
     this._target = new THREE.Vector3();
     this._desired = new THREE.Vector3();
   }
@@ -499,7 +526,10 @@ export class LocalPlayer {
       return;
     }
     const mag = Math.min(1, len);
-    const speed = (input.run ? 5.6 : 3.2) * mag;
+    const speed = (input.run ? 5.6 : 3.2) * mag * (this.dk >= 6 ? 0.8 : 1);
+    // 취하면 걸음이 옆으로 쏠림
+    this._t += dt;
+    if (this.dk >= 3) input = { ...input, x: input.x + Math.sin(this._t * 1.7) * this.dk * 0.05 };
     const fx = -Math.sin(this.camYaw);
     const fz = -Math.cos(this.camYaw);
     const rx = Math.cos(this.camYaw);
@@ -537,6 +567,7 @@ export class LocalPlayer {
     this._desired.z = Math.min(30, this._desired.z);
     camera.position.lerp(this._desired, 1 - Math.exp(-dt * 12));
     camera.lookAt(this._target);
+    if (this.dk >= 3) camera.rotateZ(Math.sin(performance.now() / 1100) * this.dk * 0.007);
     this.world.updateTentFade?.(this._target, camera.position);
   }
 
@@ -544,6 +575,7 @@ export class LocalPlayer {
     this.avatar.root.position.copy(this.pos);
     this.avatar.root.rotation.y = this.yaw;
     this.avatar.anim = this.anim;
+    this.avatar.dk = this.dk;
     this.avatar.update(dt);
   }
 
@@ -553,7 +585,8 @@ export class LocalPlayer {
       y: Math.round(this.pos.y * 100) / 100,
       z: Math.round(this.pos.z * 100) / 100,
       ry: Math.round(this.yaw * 1000) / 1000,
-      anim: this.anim
+      anim: this.anim,
+      dk: Math.round(this.dk)
     };
   }
 }
@@ -578,6 +611,7 @@ export class RemotePlayer {
     this.target.set(s.x, s.y, s.z);
     this.targetYaw = s.ry;
     this.avatar.anim = s.anim || 'idle';
+    this.avatar.dk = s.dk || 0;
     this.info.x = s.x;
     this.info.z = s.z;
     this.lastUpdate = performance.now();

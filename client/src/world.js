@@ -2,7 +2,7 @@
 // 모든 클라이언트가 같은 배치를 보도록 시드 고정 난수를 사용한다.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { MENU, STALLS, OUTDOOR_TABLES, TABLES, ATM, formatWon } from '../../shared/layout.js';
+import { MENU, STALLS, OUTDOOR_TABLES, TABLES, ATM, STAGE, FIREWORK_BOX, SNOWMAN, formatWon } from '../../shared/layout.js';
 
 export { STALLS };
 
@@ -818,7 +818,7 @@ export function createWorld(container, { quality = detectQuality() } = {}) {
   });
   // 눈사람
   const snowman = new THREE.Group();
-  snowman.position.set(7, 0, -53);
+  snowman.position.set(SNOWMAN.x, 0, SNOWMAN.z);
   staticRoot.add(snowman);
   mesh(geo.sphere, snowMat, snowman, { pos: [0, 0.55, 0], scale: [1.1, 1.1, 1.1] });
   mesh(geo.sphere, snowMat, snowman, { pos: [0, 1.35, 0], scale: [0.75, 0.75, 0.75] });
@@ -826,7 +826,66 @@ export function createWorld(container, { quality = detectQuality() } = {}) {
   mesh(geo.cyl, lambert(0x151515), snowman, { pos: [0, 1.82, 0], scale: [0.5, 0.4, 0.5] });
   mesh(geo.cyl, lambert(0x151515), snowman, { pos: [0, 1.64, 0], scale: [0.75, 0.04, 0.75] });
   mesh(geo.box, lambert(0xc0282a), snowman, { pos: [0, 1.05, 0], scale: [0.7, 0.12, 0.7] });
-  addCollider(6.4, 7.6, -53.6, -52.4);
+  addCollider(SNOWMAN.x - 0.6, SNOWMAN.x + 0.6, SNOWMAN.z - 0.6, SNOWMAN.z + 0.6);
+
+  // ---------- 노래자랑 무대 ----------
+  const stageBeams = [];
+  const stageFloorMat = new THREE.MeshBasicMaterial({ color: 0x3a1f6a });
+  {
+    const { x, z, w, d } = STAGE;
+    const floor = mesh(geo.box, stageFloorMat, staticRoot, { pos: [x, 0.03, z], scale: [w, 0.06, d] });
+    floor.userData.dynamic = true;
+    mesh(geo.box, lambert(0xffd84f, { emissive: 0x4a3a08 }), staticRoot, { pos: [x, 0.07, z + d / 2], scale: [w, 0.04, 0.08] });
+    // 뒷벽 + 간판
+    mesh(geo.box, lambert(0x1a1428), staticRoot, { pos: [x, 1.8, z - d / 2 - 0.15], scale: [w + 0.6, 3.6, 0.2] });
+    const sm = new THREE.MeshBasicMaterial({ map: neonTexture('종로 노래자랑', '#ff4fa3'), transparent: true });
+    const sign = mesh(geo.plane, sm, staticRoot, { pos: [x, 3.0, z - d / 2 - 0.04], scale: [3.8, 0.95, 1] });
+    sign.userData.dynamic = true;
+    animated.flicker.push(sm);
+    addCollider(x - w / 2 - 0.3, x + w / 2 + 0.3, z - d / 2 - 0.3, z - d / 2);
+    // 스피커
+    for (const sx of [-1, 1]) {
+      mesh(geo.box, lambert(0x111111), staticRoot, { pos: [x + sx * (w / 2 + 0.1), 0.6, z - d / 2 + 0.4], scale: [0.6, 1.2, 0.5] });
+      mesh(geo.cyl, lambert(0x444444), staticRoot, { pos: [x + sx * (w / 2 + 0.1), 0.75, z - d / 2 + 0.66], scale: [0.36, 0.02, 0.36], rot: [Math.PI / 2, 0, 0] });
+      addCollider(x + sx * (w / 2 + 0.1) - 0.3, x + sx * (w / 2 + 0.1) + 0.3, z - d / 2 + 0.15, z - d / 2 + 0.65);
+    }
+    // 마이크 스탠드
+    mesh(geo.cylLow, lambert(0x888888), staticRoot, { pos: [x, 0.75, z + 0.4], scale: [0.03, 1.5, 0.03] });
+    mesh(geo.sphereLow, lambert(0x222222), staticRoot, { pos: [x, 1.52, z + 0.4], scale: [0.1, 0.12, 0.1] });
+    // 조명 트러스 + 조명 빔 (노래 중에만 켜짐)
+    mesh(geo.box, lambert(0x333333), staticRoot, { pos: [x, 4.2, z], scale: [w + 0.6, 0.12, 0.12] });
+    for (const sx of [-1, 1]) mesh(geo.box, lambert(0x333333), staticRoot, { pos: [x + sx * (w / 2 + 0.3), 2.1, z], scale: [0.12, 4.2, 0.12] });
+    const beamGeo = new THREE.ConeGeometry(0.9, 4, 16, 1, true);
+    beamGeo.translate(0, -2, 0);
+    [0xff4fa3, 0x4fe3ff, 0xffd84f].forEach((c, i) => {
+      const m = new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      const beam = new THREE.Mesh(beamGeo, m);
+      beam.position.set(x + (i - 1) * 1.6, 4.15, z);
+      beam.visible = false;
+      scene.add(beam);
+      stageBeams.push({ mesh: beam, phase: i * 2.1 });
+    });
+  }
+  const stageInfo = { kind: 'stage', name: '노래자랑 무대', position: new THREE.Vector3(STAGE.x, 0, STAGE.z), active: false };
+  function setStageActive(on) {
+    stageInfo.active = on;
+    for (const b of stageBeams) b.mesh.visible = on;
+    stageFloorMat.color.set(on ? 0x8a3cff : 0x3a1f6a);
+  }
+
+  // ---------- 폭죽 상자 ----------
+  {
+    const { x, z } = FIREWORK_BOX;
+    mesh(geo.box, lambert(0xc0282a), staticRoot, { pos: [x, 0.35, z], scale: [0.9, 0.7, 0.6] });
+    for (let i = 0; i < 5; i++) {
+      mesh(geo.cylLow, lambert([0xffd84f, 0x4fe3ff, 0xff4fa3][i % 3]), staticRoot, { pos: [x - 0.3 + i * 0.15, 0.95, z], scale: [0.07, 0.5, 0.07] });
+    }
+    const fm = new THREE.MeshBasicMaterial({ map: neonTexture('폭죽', '#ffd84f'), transparent: true, side: THREE.DoubleSide });
+    const fs = mesh(geo.plane, fm, staticRoot, { pos: [x, 1.55, z], scale: [1.1, 0.3, 1] });
+    fs.userData.dynamic = true;
+    addCollider(x - 0.5, x + 0.5, z - 0.35, z + 0.35);
+  }
+  const fireworkInfo = { kind: 'fireworks', name: '폭죽 상자', position: new THREE.Vector3(FIREWORK_BOX.x, 0, FIREWORK_BOX.z + 0.6) };
 
   // ---------- 광장 ATM ----------
   const atmInfo = { kind: 'atm', name: 'ATM', position: new THREE.Vector3(ATM.use.x, 0, ATM.use.z) };
@@ -1038,6 +1097,13 @@ export function createWorld(container, { quality = detectQuality() } = {}) {
         f.mesh.position.y = 0.94 + k * 0.12;
       }
     }
+    // 무대 조명 흔들기
+    if (stageInfo.active) {
+      for (const b of stageBeams) {
+        b.mesh.rotation.z = Math.sin(t * 1.3 + b.phase) * 0.5;
+        b.mesh.rotation.x = Math.cos(t * 1.1 + b.phase) * 0.35;
+      }
+    }
     // 가로등 글로우 은은하게
     const pulse = 0.5 + Math.sin(t * 2) * 0.05;
     for (const g of animated.glows) g.material.opacity = pulse;
@@ -1127,6 +1193,9 @@ export function createWorld(container, { quality = detectQuality() } = {}) {
     updateTentFade,
     makeFood,
     atm: atmInfo,
+    stage: stageInfo,
+    fireworkBox: fireworkInfo,
+    setStageActive,
     tables: TABLES
   };
 }
