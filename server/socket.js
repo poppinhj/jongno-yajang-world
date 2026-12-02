@@ -8,7 +8,7 @@ function clampInt(value, def, min, max) {
   return Math.min(max, Math.max(min, n));
 }
 
-export const MAX_PLAYERS = clampInt(process.env.MAX_PLAYERS, 3, 1, 8);
+export const MAX_PLAYERS = clampInt(process.env.MAX_PLAYERS, 4, 1, 8);
 const ROOM_TTL_MS = clampInt(process.env.ROOM_TTL_MINUTES, 30, 1, 1440) * 60_000;
 
 export const AVATARS = ['santa', 'rudolph', 'padding', 'office', 'student', 'snowman'];

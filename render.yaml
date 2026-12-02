@@ -12,13 +12,6 @@ services:
       - key: NODE_VERSION
         value: 20
       - key: MAX_PLAYERS
-        value: 3
+        value: 4
       - key: FORCE_HTTPS
         value: "true"
-      # 서로 다른 통신망(LTE/5G)에서 음성이 안 될 때 Render 대시보드에서 TURN 값을 추가하세요.
-      - key: TURN_URLS
-        sync: false
-      - key: TURN_USERNAME
-        sync: false
-      - key: TURN_CREDENTIAL
-        sync: false

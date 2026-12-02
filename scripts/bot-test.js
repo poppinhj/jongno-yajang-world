@@ -70,11 +70,23 @@ async function main() {
   await wait(300);
   check('4. 서로의 입장 알림을 받는다 (아바타 표시)', received(a, 'player:joined', (d) => d.nickname === '인천친구') && received(a, 'player:joined', (d) => d.nickname === '거제친구') && received(b, 'player:joined', (d) => d.nickname === '거제친구'));
 
-  // 4번째 사람은 거절
-  const d = await connectBot('네번째');
+  // 최대 인원까지 채운 뒤, 한 명 더는 거절되는지 확인
+  const max = Number(health.maxPlayers) || 3;
+  const extras = [];
+  let extraOk = true;
+  for (let i = 4; i <= max; i++) {
+    const e = await connectBot(`친구${i}`);
+    const re = await join(e, created.roomId, 'office');
+    extraOk = extraOk && re.ok;
+    extras.push(e);
+  }
+  if (max > 3) check(`   ${max}명까지 입장 가능`, extraOk);
+  const d = await connectBot('초과인원');
   const rd = await join(d, created.roomId, 'office');
-  check('   최대 3명 제한 (4번째 입장 거절)', rd.ok === false && rd.error === 'ROOM_FULL', rd.message);
+  check(`   최대 ${max}명 제한 (${max + 1}번째 입장 거절)`, rd.ok === false && rd.error === 'ROOM_FULL', rd.message);
   d.socket.disconnect();
+  extras.forEach((e) => e.socket.disconnect());
+  await wait(200);
 
   // 5. 위치 동기화
   a.socket.emit('player:state', { x: 1.5, y: 0, z: 10.25, ry: 1.2, anim: 'walk' });
