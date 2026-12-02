@@ -4,6 +4,10 @@ import { createWorld, detectQuality } from './world.js';
 import { AVATARS, avatarById, colorHex, Avatar, LocalPlayer, RemotePlayer } from './player.js';
 import { Network } from './network.js';
 import { VoiceChat } from './voice.js';
+import { NpcManager } from './npc.js';
+import { Dining } from './dining.js';
+import { SnowballSystem } from './snowball.js';
+import { MENU, formatWon, tableIdFromSeat, tableById } from '../../shared/layout.js';
 import * as UI from './ui.js';
 
 const ROOM_RE = /^[A-Za-z0-9]{4,12}$/;
@@ -12,6 +16,9 @@ const STORAGE = { nickname: 'jyw:nickname', avatar: 'jyw:avatar' };
 const net = new Network();
 const state = {
   world: null,
+  npcs: null,
+  dining: null,
+  snow: null,
   local: null,
   remotes: new Map(),
   players: new Map(), // id -> { id, nickname, avatar, mic }
@@ -19,7 +26,7 @@ const state = {
   selfId: null,
   selfNickname: '',
   roomId: null,
-  maxPlayers: 3,
+  maxPlayers: 4,
   avatarId: localStorage.getItem(STORAGE.avatar) || 'santa',
   inGame: false,
   loopStarted: false,
@@ -27,7 +34,8 @@ const state = {
   nearest: null,
   lastTime: performance.now(),
   elapsed: 0,
-  speaking: new Map()
+  speaking: new Map(),
+  throwReadyAt: 0
 };
 
 const voice = new VoiceChat(net, {
@@ -166,6 +174,9 @@ async function enterRoom(roomId) {
     if (!state.world) {
       UI.show('#game'); // 캔버스 크기 계산을 위해 먼저 표시
       state.world = createWorld(UI.$('#canvas-wrap'), { quality: detectQuality() });
+      state.npcs = new NpcManager(state.world);
+      state.dining = new Dining({ world: state.world, net, getSelfName: () => state.selfNickname });
+      state.snow = new SnowballSystem(state.world.scene);
       UI.hide('#game');
     }
   } catch (err) {
@@ -218,7 +229,7 @@ function onJoined(res, isRejoin) {
   const prev = state.local;
   state.local = new LocalPlayer(avatar, world);
   if (isRejoin && prev) {
-    state.local.pos.copy(prev.pos);
+    state.local.pos.set(prev.pos.x, 0, prev.pos.z);
     state.local.yaw = prev.yaw;
     state.local.camYaw = prev.camYaw;
     state.local.camPitch = prev.camPitch;
@@ -229,6 +240,11 @@ function onJoined(res, isRejoin) {
   state.players.set(state.selfId, { id: state.selfId, nickname: res.self.nickname, avatar: res.self.avatar, mic: voice.micOn });
 
   for (const p of res.players) addRemote(p);
+
+  // 종업원 / 테이블 / 지갑
+  state.npcs.load(res.game?.npcs || []);
+  state.dining.load(res.game || {});
+  state.snow.clear();
 
   // 음성: 내가 늦게 들어왔으므로 기존 사람들에게 연결 시작
   for (const p of res.players) voice.connectTo(p.id);
@@ -247,6 +263,7 @@ function onJoined(res, isRejoin) {
   if (!isRejoin) {
     UI.clearChat();
     UI.addChatLine({ system: true, text: `방 ${res.roomId} 에 입장했습니다. 상단 '초대 링크'로 친구를 불러보세요!` });
+    UI.addChatLine({ system: true, text: `지갑에 ${formatWon(res.game?.money || 0)}이 있어요. 의자에 앉아 주문하고, 돈이 모자라면 광장 ATM으로!` });
     if (res.players.length) {
       UI.addChatLine({ system: true, text: `현재 접속 중: ${res.players.map((p) => p.nickname).join(', ')}` });
     }
@@ -285,6 +302,9 @@ function leaveGame() {
   net.leave();
   voice.closeAll();
   clearRemotes();
+  state.npcs?.clear();
+  state.dining?.clear();
+  state.snow?.clear();
   if (state.local) {
     state.local.avatar.dispose();
     state.local = null;
@@ -322,6 +342,11 @@ function renderPlayers() {
   });
 }
 
+function avatarOf(id) {
+  if (id === state.selfId) return state.local?.avatar || null;
+  return state.remotes.get(id)?.avatar || state.npcs?.npcs.get(id)?.avatar || null;
+}
+
 // ============================================================
 // 네트워크 이벤트
 // ============================================================
@@ -349,8 +374,7 @@ net.on('player:state', (s) => {
 net.on('chat:message', (m) => {
   const self = m.from === state.selfId;
   UI.addChatLine({ nickname: m.nickname, text: m.text, self });
-  if (self) state.local?.avatar.say(m.text);
-  else state.remotes.get(m.from)?.avatar.say(m.text);
+  avatarOf(m.from)?.say(m.text);
 });
 
 net.on('player:action', (a) => {
@@ -369,12 +393,18 @@ net.on('player:action', (a) => {
       r.avatar.playAction('cheers');
       r.avatar.say('건배! 🍻', 3);
       break;
+    case 'dance':
+      r.avatar.playAction('dance', 4);
+      r.avatar.say('둠칫 둠칫~ 🎶', 3);
+      break;
     case 'eat': {
-      const food = world.foods.find((f) => f.id === a.item);
       r.avatar.playAction('eat', 1.5);
+      const food = world.foods.find((f) => f.id === a.item);
       if (food) {
         r.avatar.say(food.line, 3);
         world.bounceFood(food, state.elapsed);
+      } else if (MENU[a.item]) {
+        r.avatar.say(MENU[a.item].line, 3);
       }
       break;
     }
@@ -394,6 +424,55 @@ net.on('seat:update', ({ seatId, playerId }) => {
   else state.seatOwners.delete(seatId);
 });
 
+// --- 종업원 / 주문 / 계산 ---
+net.on('npc:state', (list) => state.npcs?.setStates(list));
+net.on('npc:say', ({ id, text }) => state.npcs?.say(id, text));
+net.on('table:update', (t) => state.dining?.apply(t));
+net.on('wallet', ({ money }) => state.dining?.setMoney(money));
+
+net.on('order:event', (e) => {
+  if (!state.inGame) return;
+  const table = tableById(e.tableId);
+  if (e.type === 'placed') {
+    UI.addChatLine({ system: true, text: `${e.by}님 주문: ${e.summary} (${table?.name || e.tableId})` });
+  } else if (e.type === 'served') {
+    UI.addChatLine({ system: true, text: `${table?.name || e.tableId}에 ${e.summary} 나왔습니다!` });
+    if (state.dining.currentTable === e.tableId) UI.toast(`${e.summary} 나왔어요! '먹기'를 눌러 보세요`, 'info', 3500);
+  }
+});
+
+net.on('bill:paid', (e) => {
+  if (!state.inGame) return;
+  const msg = `${e.payer}님이 ${e.tableName} ${formatWon(e.amount)} 계산${e.mode === 'all' ? ' (내가 쏜다!)' : ''}`;
+  UI.addChatLine({ system: true, text: msg });
+  if (e.payer !== state.selfNickname) UI.toast(msg, 'info', 3000);
+});
+
+// --- 눈싸움 ---
+net.on('snow:throw', ({ id, o, d }) => {
+  state.snow?.spawn({ o, d, ownerId: id, local: false });
+  state.remotes.get(id)?.avatar.playAction('throw', 0.6);
+});
+
+net.on('snow:hit', (e) => {
+  const av = avatarOf(e.target);
+  av?.playAction('hit', 0.9);
+  if (e.target === state.selfId) {
+    const flash = UI.$('#hit-flash');
+    flash.classList.remove('on');
+    void flash.offsetWidth;
+    flash.classList.add('on');
+    av?.say('앗 차가워!', 2);
+    UI.toast(`${e.fromName}님이 던진 눈덩이에 맞았어요! 반격하세요!`, 'warn', 2500);
+  } else if (e.from === state.selfId) {
+    UI.toast(`명중! ${e.targetName}`, 'info', 1500);
+    if (!e.npc) av?.say('앗 차가워!', 2);
+  } else if (!e.npc) {
+    av?.say('앗 차가워!', 2);
+  }
+});
+
+// --- 음성 ---
 net.on('rtc:signal', ({ from, data }) => {
   if (state.inGame && state.players.has(from)) voice.handleSignal(from, data);
 });
@@ -454,14 +533,25 @@ function findNearest() {
   for (const s of world.seats) {
     const owner = state.seatOwners.get(s.id);
     if (owner && owner !== state.selfId) continue;
-    consider(s, distXZ(local.pos, s.position), 1.3, { kind: 'seat', label: '앉기', prompt: `앉기 · ${s.label}` });
+    consider(s, distXZ(local.pos, s.position), 1.3, { kind: 'seat', label: '앉기', prompt: `앉기 · ${s.label} (앉으면 주문 가능)` });
+  }
+  const tableNear = state.dining.nearestTableWithDishes(local.pos, 1.9);
+  if (tableNear) {
+    consider(tableNear.table, tableNear.dist * 0.8, 1.9, {
+      kind: 'eatTable',
+      label: '먹기',
+      prompt: `먹기 · ${tableNear.table.name} 음식 ${state.dining.dishCount(tableNear.table.id)}접시`
+    });
   }
   for (const f of world.foods) {
-    consider(f, distXZ(local.pos, f.position), 1.9, { kind: 'food', label: '먹기', prompt: `먹기 · ${f.name}` });
+    consider(f, distXZ(local.pos, f.position), 1.9, { kind: 'food', label: '맛보기', prompt: `맛보기 · ${f.name} (진열대 시식)` });
   }
   for (const st of world.stalls) {
     consider(st, distXZ(local.pos, st.position), 2.4, { kind: 'stall', label: '구경하기', prompt: `구경하기 · ${st.name}` });
   }
+  consider(world.atm, distXZ(local.pos, world.atm.position), 1.9, { kind: 'atm', label: '돈 찾기', prompt: 'ATM · 3만원 인출' });
+  const npc = state.npcs.nearest(local.pos, 2.4);
+  if (npc) consider(npc.npc, npc.dist * 0.9, 2.4, { kind: 'npc', label: '말 걸기', prompt: `말 걸기 · ${npc.npc.name}` });
   return best;
 }
 
@@ -469,63 +559,110 @@ async function interact() {
   const n = state.nearest;
   const local = state.local;
   if (!n || !local) {
-    UI.toast('주변에 상호작용할 대상이 없어요. 의자, 음식, 포장마차 가까이 가 보세요.', 'info', 2200);
+    UI.toast('주변에 상호작용할 대상이 없어요. 의자, 음식, 포장마차, 종업원 가까이 가 보세요.', 'info', 2200);
     return;
   }
-  if (n.kind === 'stand') {
-    standUp();
-    return;
-  }
-  if (n.kind === 'seat') {
-    const res = await net.sit(n.item.id);
-    if (res?.ok) {
-      local.sitAt(n.item);
-      UI.toast('자리에 앉았어요. 움직이면 일어납니다.', 'info', 1800);
-    } else {
-      UI.toast(res?.message || '앉을 수 없어요.', 'warn');
-    }
-    return;
-  }
-  if (n.kind === 'food') {
-    const food = n.item;
-    local.avatar.playAction('eat', 1.5);
-    local.avatar.say(food.line, 3);
-    state.world.bounceFood(food, state.elapsed);
-    net.action('eat', { item: food.id });
-    return;
-  }
-  if (n.kind === 'stall') {
-    const st = n.item;
-    local.avatar.playAction('look', 2);
-    net.action('look', { item: st.id });
-    UI.openModal(st.name, (body) => {
-      const p = document.createElement('p');
-      p.className = 'modal-desc';
-      p.textContent = st.desc;
-      const ul = document.createElement('ul');
-      ul.className = 'menu-list';
-      for (const [name, price] of st.menu) {
-        const li = document.createElement('li');
-        const a = document.createElement('span');
-        a.textContent = name;
-        const b = document.createElement('span');
-        b.textContent = price;
-        li.append(a, b);
-        ul.appendChild(li);
+  switch (n.kind) {
+    case 'stand':
+      standUp();
+      break;
+    case 'seat': {
+      const res = await net.sit(n.item.id);
+      if (res?.ok) {
+        local.sitAt(n.item);
+        state.dining.setCurrentTable(tableIdFromSeat(n.item.id));
+        UI.toast("자리에 앉았어요. 아래 '주문하기'로 주문해 보세요! (움직이면 일어나요)", 'info', 2600);
+      } else {
+        UI.toast(res?.message || '앉을 수 없어요.', 'warn');
       }
-      const tip = document.createElement('p');
-      tip.className = 'modal-desc';
-      tip.style.marginTop = '10px';
-      tip.textContent = '안쪽 진열대 앞에서 상호작용하면 음식을 맛볼 수 있고, 의자에 앉아 친구를 기다릴 수 있어요.';
-      body.append(p, ul, tip);
-    });
+      break;
+    }
+    case 'eatTable':
+      await state.dining.eat(n.item.id, local.avatar);
+      break;
+    case 'food': {
+      const food = n.item;
+      local.avatar.playAction('eat', 1.5);
+      local.avatar.say(`${food.name} 시식! ${food.line}`, 3);
+      state.world.bounceFood(food, state.elapsed);
+      net.action('eat', { item: food.id });
+      break;
+    }
+    case 'stall':
+      openStallInfo(n.item);
+      break;
+    case 'atm': {
+      const res = await net.request('atm:withdraw', {});
+      if (res?.ok) {
+        state.dining.setMoney(res.money);
+        local.avatar.say(`${formatWon(res.amount)} 인출! 오늘 내가 쏜다`, 3);
+        UI.toast(`${formatWon(res.amount)} 인출! 잔액 ${formatWon(res.money)}`, 'info', 2500);
+      } else {
+        UI.toast(res?.message || 'ATM 을 이용할 수 없어요.', 'warn', 2500);
+      }
+      break;
+    }
+    case 'npc':
+      net.send('npc:talk', { npcId: n.item.id });
+      local.avatar.say(`${n.item.name}님~`, 2);
+      break;
+    default:
+      break;
   }
+}
+
+function openStallInfo(st) {
+  state.local.avatar.playAction('look', 2);
+  net.action('look', { item: st.id });
+  UI.openModal(st.name, (body) => {
+    const p = document.createElement('p');
+    p.className = 'modal-desc';
+    p.textContent = st.desc;
+    const ul = document.createElement('ul');
+    ul.className = 'menu-list';
+    for (const [name, price] of st.menu) {
+      const li = document.createElement('li');
+      const a = document.createElement('span');
+      a.textContent = name;
+      const b = document.createElement('span');
+      b.textContent = price;
+      li.append(a, b);
+      ul.appendChild(li);
+    }
+    const tip = document.createElement('p');
+    tip.className = 'modal-desc small';
+    tip.textContent = '안쪽 의자에 앉으면 종업원에게 주문할 수 있어요. 진열대 앞에서는 무료 시식도 가능!';
+    body.append(p, ul, tip);
+  });
+}
+
+function currentTableId() {
+  return state.local?.seat ? tableIdFromSeat(state.local.seat.id) : null;
+}
+
+function openOrder() {
+  const id = currentTableId();
+  if (!id) return UI.toast('의자에 앉아야 주문할 수 있어요.', 'info', 2000);
+  state.dining.openMenu(id);
+}
+
+function openBill() {
+  const id = currentTableId() || state.dining.nearestTableWithDishes(state.local.pos, 2.5)?.table.id;
+  if (!id) return UI.toast('테이블에 앉아서 계산서를 확인하세요.', 'info', 2000);
+  state.dining.openBill(id);
+}
+
+function eatAtTable() {
+  const id = currentTableId() || state.dining.nearestTableWithDishes(state.local.pos, 1.9)?.table.id;
+  if (!id) return UI.toast('먹을 음식이 있는 테이블 가까이 가세요.', 'info', 2000);
+  state.dining.eat(id, state.local.avatar);
 }
 
 function standUp() {
   if (!state.local?.seat) return;
   net.leaveSeat();
   state.local.standUp();
+  state.dining.setCurrentTable(null);
 }
 
 function nearestFriend(maxDist = 6) {
@@ -556,6 +693,35 @@ function cheers() {
   net.action('cheers');
 }
 
+function dance() {
+  if (!state.local) return;
+  state.local.avatar.playAction('dance', 4);
+  state.local.avatar.say('둠칫 둠칫~ 🎶', 3);
+  net.action('dance');
+}
+
+function jump() {
+  if (!state.local) return;
+  if (state.local.seat) {
+    standUp();
+    return;
+  }
+  state.local.jump();
+}
+
+function throwSnow() {
+  const local = state.local;
+  if (!local) return;
+  const now = performance.now();
+  if (now < state.throwReadyAt) return;
+  state.throwReadyAt = now + 600;
+  const { o, d } = SnowballSystem.aim(local.pos, local.camYaw, local.camPitch);
+  if (!local.seat) local.yaw = Math.atan2(d[0], d[2]);
+  local.avatar.playAction('throw', 0.6);
+  state.snow.spawn({ o, d, ownerId: state.selfId, local: true });
+  net.send('snow:throw', { o, d });
+}
+
 // ============================================================
 // 조작 (조이스틱 / 시점 / 키보드 / 버튼)
 // ============================================================
@@ -567,18 +733,57 @@ new UI.LookControl(UI.$('#look-zone'), {
 const keyboard = new UI.Keyboard({
   onKey: (e) => {
     if (!state.inGame) return;
-    if (e.code === 'KeyE') interact();
-    else if (e.code === 'KeyF' || e.code === 'Digit1') wave();
-    else if (e.code === 'KeyG' || e.code === 'Digit2') cheers();
-    else if (e.code === 'Enter') {
-      e.preventDefault();
-      UI.openChatInput();
-    } else if (e.code === 'KeyM') toggleMic();
-    else if (e.code === 'Escape') UI.closeModal();
+    if (UI.isModalOpen() && e.code !== 'Escape') return;
+    switch (e.code) {
+      case 'KeyE':
+        interact();
+        break;
+      case 'Space':
+        e.preventDefault();
+        jump();
+        break;
+      case 'KeyF':
+      case 'Digit1':
+        wave();
+        break;
+      case 'KeyG':
+      case 'Digit2':
+        cheers();
+        break;
+      case 'KeyH':
+      case 'Digit3':
+        dance();
+        break;
+      case 'KeyT':
+        throwSnow();
+        break;
+      case 'KeyO':
+        openOrder();
+        break;
+      case 'KeyB':
+        openBill();
+        break;
+      case 'KeyR':
+        eatAtTable();
+        break;
+      case 'KeyM':
+        toggleMic();
+        break;
+      case 'Enter':
+        e.preventDefault();
+        UI.openChatInput();
+        break;
+      case 'Escape':
+        UI.closeModal();
+        break;
+      default:
+        break;
+    }
   }
 });
 
 function gatherInput() {
+  if (UI.isModalOpen()) return { x: 0, y: 0, run: false };
   const k = keyboard.vector();
   const j = joystick.value;
   const x = Math.max(-1, Math.min(1, k.x + j.x));
@@ -603,12 +808,18 @@ async function toggleMic() {
 
 function bindButtons() {
   UI.$('#btn-interact').addEventListener('click', interact);
+  UI.$('#btn-jump').addEventListener('click', jump);
   UI.$('#btn-wave').addEventListener('click', wave);
   UI.$('#btn-cheers').addEventListener('click', cheers);
+  UI.$('#btn-dance').addEventListener('click', dance);
+  UI.$('#btn-snow').addEventListener('click', throwSnow);
   UI.$('#btn-run').addEventListener('click', () => {
     state.runToggle = !state.runToggle;
     UI.$('#btn-run').setAttribute('aria-pressed', String(state.runToggle));
   });
+  UI.$('#tb-order').addEventListener('click', openOrder);
+  UI.$('#tb-eat').addEventListener('click', eatAtTable);
+  UI.$('#tb-bill').addEventListener('click', openBill);
   UI.$('#btn-mic').addEventListener('click', toggleMic);
   UI.$('#btn-speaker').addEventListener('click', () => {
     const muted = !voice.speakerMuted;
@@ -702,6 +913,12 @@ function showInvite() {
 // ============================================================
 // 게임 루프
 // ============================================================
+function snowTargets() {
+  const list = state.npcs.targets();
+  for (const r of state.remotes.values()) list.push({ id: r.id, position: r.position });
+  return list;
+}
+
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, Math.max(0, (now - state.lastTime) / 1000));
@@ -718,6 +935,12 @@ function frame(now) {
   local.syncAvatar(dt);
   local.updateCamera(world.camera, dt);
   for (const r of state.remotes.values()) r.update(dt);
+  state.npcs.update(dt);
+  state.snow.update(dt, {
+    targets: snowTargets(),
+    isBlocked: (x, z) => !world.isWalkable(x, z, 0),
+    onHit: (id) => net.send('snow:hit', { target: id })
+  });
   world.update(dt, state.elapsed, local.pos);
 
   state.nearest = findNearest();

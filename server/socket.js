@@ -1,6 +1,7 @@
 // 종로 야장 월드 - 멀티플레이 방 / 플레이어 상태 동기화 (Socket.IO)
 import crypto from 'node:crypto';
 import { registerSignaling } from './webrtc.js';
+import { createGame, gameSnapshot, onPlayerJoin, registerGame, startGameLoop } from './game.js';
 
 function clampInt(value, def, min, max) {
   const n = Number.parseInt(value, 10);
@@ -12,8 +13,8 @@ export const MAX_PLAYERS = clampInt(process.env.MAX_PLAYERS, 4, 1, 8);
 const ROOM_TTL_MS = clampInt(process.env.ROOM_TTL_MINUTES, 30, 1, 1440) * 60_000;
 
 export const AVATARS = ['santa', 'rudolph', 'padding', 'office', 'student', 'snowman'];
-const ANIMS = new Set(['idle', 'walk', 'run', 'sit']);
-const ACTIONS = new Set(['wave', 'cheers', 'eat', 'look']);
+const ANIMS = new Set(['idle', 'walk', 'run', 'sit', 'jump']);
+const ACTIONS = new Set(['wave', 'cheers', 'eat', 'look', 'dance']);
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_ID_RE = /^[A-Z0-9]{4,12}$/;
 const SEAT_ID_RE = /^seat-[a-z0-9-]{1,24}$/;
@@ -35,7 +36,7 @@ function randomRoomId(len = 6) {
 }
 
 function makeRoom(id) {
-  const room = { id, players: new Map(), seats: new Map(), createdAt: Date.now(), emptySince: Date.now() };
+  const room = { id, players: new Map(), seats: new Map(), createdAt: Date.now(), emptySince: Date.now(), game: createGame() };
   rooms.set(id, room);
   return room;
 }
@@ -124,6 +125,7 @@ function allowRate(bucket, limit, windowMs) {
 }
 
 export function setupSocket(io) {
+  startGameLoop(io, rooms);
   io.on('connection', (socket) => {
     socket.data.roomId = null;
     const chatTimes = [];
@@ -199,6 +201,7 @@ export function setupSocket(io) {
 
         const others = [...room.players.values()].map(publicPlayer);
         room.players.set(socket.id, player);
+        onPlayerJoin(room, player);
         room.emptySince = null;
         socket.join(room.id);
         socket.data.roomId = room.id;
@@ -209,7 +212,8 @@ export function setupSocket(io) {
           maxPlayers: MAX_PLAYERS,
           self: publicPlayer(player),
           players: others,
-          seats: Object.fromEntries(room.seats)
+          seats: Object.fromEntries(room.seats),
+          game: gameSnapshot(room, player)
         });
         socket.to(room.id).emit('player:joined', publicPlayer(player));
       } catch (err) {
@@ -300,6 +304,9 @@ export function setupSocket(io) {
 
     // ----- WebRTC 음성 시그널링 -----
     registerSignaling(socket, { getRoom, getSelf });
+
+    // ----- 종업원 / 주문 / 계산 / ATM / 눈싸움 -----
+    registerGame(io, socket, { getRoom, getSelf });
 
     socket.on('disconnect', (reason) => {
       leaveCurrentRoom(reason === 'client namespace disconnect' ? 'leave' : 'disconnect');

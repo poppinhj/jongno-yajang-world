@@ -12,8 +12,15 @@ export const AVATARS = [
   { id: 'snowman', name: '눈사람', body: 0xf2f5fa, legs: 0xdfe5ee, skin: 0xffffff, accent: 0x151515 }
 ];
 
+// 종업원 NPC 외형 (로비에서는 선택 불가)
+export const NPC_LOOKS = [
+  { id: 'imo', name: '포차 이모', body: 0x8e44ad, legs: 0x3a2a40, skin: 0xffd8b5, accent: 0xff7043, apron: 0xf5f5f5 },
+  { id: 'boss', name: '사장님', body: 0x37474f, legs: 0x222831, skin: 0xe8b98f, accent: 0xffffff, apron: 0x1e3a5f },
+  { id: 'alba', name: '알바생', body: 0xe65100, legs: 0x263238, skin: 0xffd8b5, accent: 0xd32f2f, apron: 0x212121 }
+];
+
 export function avatarById(id) {
-  return AVATARS.find((a) => a.id === id) || AVATARS[0];
+  return AVATARS.find((a) => a.id === id) || NPC_LOOKS.find((a) => a.id === id) || AVATARS[0];
 }
 
 export function colorHex(n) {
@@ -40,14 +47,14 @@ function part(geo, color, parent, { pos, scale, rot, emissive } = {}) {
   return m;
 }
 
-function textSprite(text, { self = false } = {}) {
+function textSprite(text, { self = false, npc = false } = {}) {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 64;
   const g = c.getContext('2d');
   g.font = `700 30px ${FONT}`;
   const w = Math.min(244, g.measureText(text).width + 32);
-  g.fillStyle = self ? 'rgba(20,60,110,0.78)' : 'rgba(0,0,0,0.6)';
+  g.fillStyle = self ? 'rgba(20,60,110,0.78)' : npc ? 'rgba(120,60,0,0.8)' : 'rgba(0,0,0,0.6)';
   const x = (256 - w) / 2;
   g.beginPath();
   g.moveTo(x + 14, 6);
@@ -56,7 +63,7 @@ function textSprite(text, { self = false } = {}) {
   g.arcTo(x, 58, x, 6, 14);
   g.arcTo(x, 6, x + w, 6, 14);
   g.fill();
-  g.fillStyle = self ? '#bfe3ff' : '#ffffff';
+  g.fillStyle = self ? '#bfe3ff' : npc ? '#ffe08a' : '#ffffff';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.fillText(text, 128, 33, 230);
@@ -135,7 +142,7 @@ function angleLerp(a, b, t) {
 // 아바타 (3D 캐릭터)
 // ------------------------------------------------------------
 export class Avatar {
-  constructor(avatarId, nickname, { self = false } = {}) {
+  constructor(avatarId, nickname, { self = false, npc = false } = {}) {
     this.def = avatarById(avatarId);
     this.nickname = nickname;
     this.root = new THREE.Group();
@@ -148,8 +155,9 @@ export class Avatar {
     this.bubble = null;
     this.bubbleUntil = 0;
     this.time = 0;
+    this.carry = null;
     this.build();
-    this.nameTag = textSprite(nickname, { self });
+    this.nameTag = textSprite(nickname, { self, npc });
     this.nameTag.position.set(0, 2.2, 0);
     this.root.add(this.nameTag);
   }
@@ -230,6 +238,24 @@ export class Avatar {
         part(sharedGeo.box, 0x34495e, b, { pos: [0, 1.15, -0.32], scale: [0.4, 0.46, 0.18] });
         part(sharedGeo.sphere, d.accent, b, { pos: [0, 1.8, -0.02], scale: [0.47, 0.3, 0.47] });
         break;
+      case 'imo':
+        part(sharedGeo.box, d.apron, b, { pos: [0, 1.0, 0.27], scale: [0.5, 0.62, 0.04] });
+        part(sharedGeo.box, 0xff8a80, b, { pos: [0, 0.98, 0.295], scale: [0.18, 0.12, 0.01] });
+        for (const [x, y, z] of [[0, 1.86, -0.02], [0.15, 1.8, -0.05], [-0.15, 1.8, -0.05], [0.1, 1.76, -0.17], [-0.1, 1.76, -0.17]]) {
+          part(sharedGeo.sphere, 0x3a2a24, b, { pos: [x, y, z], scale: [0.2, 0.18, 0.2] });
+        }
+        break;
+      case 'boss':
+        part(sharedGeo.box, d.apron, b, { pos: [0, 1.0, 0.27], scale: [0.5, 0.62, 0.04] });
+        part(sharedGeo.sphere, 0x1d1d1d, b, { pos: [0, 1.79, -0.03], scale: [0.46, 0.25, 0.46] });
+        part(sharedGeo.cyl, 0xffffff, b, { pos: [0, 1.8, 0], scale: [0.47, 0.07, 0.47] });
+        part(sharedGeo.box, 0x1d1d1d, b, { pos: [0, 1.6, 0.2], scale: [0.14, 0.03, 0.03] });
+        break;
+      case 'alba':
+        part(sharedGeo.box, d.apron, b, { pos: [0, 1.0, 0.27], scale: [0.5, 0.62, 0.04] });
+        part(sharedGeo.sphere, d.accent, b, { pos: [0, 1.82, -0.02], scale: [0.46, 0.22, 0.46] });
+        part(sharedGeo.box, d.accent, b, { pos: [0, 1.79, 0.22], scale: [0.3, 0.03, 0.22] });
+        break;
       case 'snowman':
         part(sharedGeo.cone, 0xff8a2a, b, { pos: [0, 1.67, 0.3], scale: [0.07, 0.22, 0.07], rot: [Math.PI / 2, 0, 0] });
         part(sharedGeo.cyl, 0x151515, b, { pos: [0, 2.02, 0], scale: [0.32, 0.3, 0.32] });
@@ -269,6 +295,27 @@ export class Avatar {
     this.actionUntil = this.time + seconds;
   }
 
+  /** 쟁반에 음식 들기 (종업원) - makeFood: world.makeFood */
+  setCarrying(menuId, makeFood) {
+    if ((this.carry?.menuId || null) === (menuId || null)) return;
+    if (this.carry) {
+      this.body.remove(this.carry.group);
+      this.carry = null;
+    }
+    if (!menuId || !makeFood) return;
+    const group = new THREE.Group();
+    const tray = new THREE.Mesh(sharedGeo.cyl, new THREE.MeshLambertMaterial({ color: 0xb0b6bf }));
+    tray.scale.set(0.55, 0.03, 0.55);
+    group.add(tray);
+    const food = makeFood(menuId);
+    food.scale.setScalar(0.7);
+    food.position.y = 0.02;
+    group.add(food);
+    group.position.set(0, 1.12, 0.45);
+    this.body.add(group);
+    this.carry = { menuId, group };
+  }
+
   update(dt) {
     this.time += dt;
     const k = Math.min(1, dt * 12);
@@ -291,9 +338,39 @@ export class Avatar {
       armRx = -0.5;
     }
 
+    if (this.anim === 'jump') {
+      legL = -0.7;
+      legR = 0.25;
+      armLx = -0.4;
+      armRx = -0.4;
+      armLz = 0.9;
+      armRz = -0.9;
+    }
+    if (this.carry) {
+      armLx = -1.35;
+      armRx = -1.35;
+    }
+
     if (this.action && this.time > this.actionUntil) this.action = null;
     this.glass.visible = this.action === 'cheers';
-    if (this.action === 'wave') {
+    let bodySpin = 0;
+    let lean = 0;
+    if (this.action === 'dance') {
+      armLx = -2.7 + Math.sin(this.time * 9) * 0.5;
+      armRx = -2.7 + Math.cos(this.time * 9) * 0.5;
+      armLz = 0.3;
+      armRz = -0.3;
+      legL = Math.max(0, Math.sin(this.time * 9)) * -0.6;
+      legR = Math.max(0, -Math.sin(this.time * 9)) * -0.6;
+      bodySpin = Math.sin(this.time * 5) * 0.6;
+    } else if (this.action === 'hit') {
+      lean = -0.35 + Math.sin(this.time * 30) * 0.08;
+      armLz = 1.2;
+      armRz = -1.2;
+    } else if (this.action === 'throw') {
+      const p = 1 - Math.max(0, this.actionUntil - this.time) / 0.6;
+      armRx = p < 0.4 ? -2.9 : -2.9 + (p - 0.4) * 4.5;
+    } else if (this.action === 'wave') {
       armRz = -2.6 + Math.sin(this.time * 14) * 0.35;
       armRx = 0;
     } else if (this.action === 'cheers') {
@@ -313,8 +390,10 @@ export class Avatar {
     this.armR.rotation.z += (armRz - this.armR.rotation.z) * k;
     this.armL.rotation.z += (armLz - this.armL.rotation.z) * k;
 
-    const targetY = sitting ? -0.33 : moving ? Math.abs(Math.sin(this.walkPhase)) * 0.05 : Math.sin(this.time * 2) * 0.01;
+    const targetY = sitting ? -0.33 : moving ? Math.abs(Math.sin(this.walkPhase)) * 0.05 : this.action === 'dance' ? Math.abs(Math.sin(this.time * 9)) * 0.12 : Math.sin(this.time * 2) * 0.01;
     this.body.position.y += (targetY - this.body.position.y) * k;
+    this.body.rotation.y += (bodySpin - this.body.rotation.y) * k;
+    this.body.rotation.x += (lean - this.body.rotation.x) * k;
 
     if (this.bubble && this.time > this.bubbleUntil) {
       this.root.remove(this.bubble);
@@ -351,6 +430,8 @@ export class LocalPlayer {
     this.camDist = 6;
     this.anim = 'idle';
     this.seat = null;
+    this.vy = 0;
+    this.grounded = true;
     this._target = new THREE.Vector3();
     this._desired = new THREE.Vector3();
   }
@@ -388,15 +469,33 @@ export class LocalPlayer {
     this.anim = 'idle';
   }
 
+  /** 점프 (앉아 있거나 공중이면 불가) */
+  jump() {
+    if (this.seat || !this.grounded) return false;
+    this.vy = 5.6;
+    this.grounded = false;
+    return true;
+  }
+
   /** input: { x: 좌우(-1~1), y: 앞뒤(-1~1), run: bool } */
   update(dt, input) {
     if (this.seat) {
       this.anim = 'sit';
       return;
     }
+    // 중력 / 착지
+    if (!this.grounded) {
+      this.vy -= 16 * dt;
+      this.pos.y += this.vy * dt;
+      if (this.pos.y <= 0) {
+        this.pos.y = 0;
+        this.vy = 0;
+        this.grounded = true;
+      }
+    }
     const len = Math.hypot(input.x, input.y);
     if (len < 0.08) {
-      this.anim = 'idle';
+      this.anim = this.grounded ? 'idle' : 'jump';
       return;
     }
     const mag = Math.min(1, len);
@@ -415,7 +514,7 @@ export class LocalPlayer {
     next.z += dz * speed * dt;
     this.pos.copy(this.world.moveWithCollision(this.pos, next, 0.35));
     this.yaw = angleLerp(this.yaw, Math.atan2(dx, dz), Math.min(1, dt * 12));
-    this.anim = input.run ? 'run' : 'walk';
+    this.anim = !this.grounded ? 'jump' : input.run ? 'run' : 'walk';
   }
 
   updateCamera(camera, dt) {

@@ -120,6 +120,46 @@ async function main() {
   await wait(400);
   check('9. 접속 종료 시 다른 사람 화면에서 제거', received(a, 'player:left', (m) => m.nickname === '거제친구') && received(b, 'player:left', (m) => m.nickname === '거제친구'));
 
+  // 10. 종업원 / 주문 / 서빙 / 먹기 / 계산 / ATM / 눈싸움
+  check('10. 종업원 NPC 위치가 실시간 전송된다', received(a, 'npc:state', (list) => Array.isArray(list) && list.length >= 3));
+  check('    입장 시 지갑/테이블/종업원 정보를 받는다', ra.game?.money > 0 && ra.game?.tables?.length >= 8 && ra.game?.npcs?.length >= 3, `지갑 ${ra.game?.money}원`);
+  const emit = (bot, ev, data) => new Promise((r) => bot.socket.timeout(5000).emit(ev, data, (err, res) => r(err ? { ok: false, message: 'timeout' } : res)));
+  const notSeated = await emit(b, 'order:place', { tableId: 'stall-1', items: [{ menuId: 'tteokbokki', qty: 1 }] });
+  check('    앉지 않으면 주문 불가', notSeated.ok === false, notSeated.message);
+  const order = await emit(a, 'order:place', { tableId: 'stall-1', items: [{ menuId: 'tteokbokki', qty: 1 }, { menuId: 'soju', qty: 1 }] });
+  check('11. 의자에 앉아 주문하기', order.ok === true, order.summary || order.message);
+  console.log('      종업원이 주문을 받고 조리해서 가져오는 중... (최대 60초)');
+  const t0 = Date.now();
+  while (Date.now() - t0 < 60000 && !received(b, 'order:event', (e) => e.type === 'served' && e.tableId === 'stall-1')) await wait(500);
+  const served = received(b, 'order:event', (e) => e.type === 'served' && e.tableId === 'stall-1');
+  const npcSaid = a.inbox.filter((m) => m.event === 'npc:say').map((m) => m.data.text);
+  check('12. 종업원이 주문 접수 → 조리 → 서빙', served, `${Math.round((Date.now() - t0) / 1000)}초, 대사 ${npcSaid.length}개`);
+  const lastTable = [...a.inbox].reverse().find((m) => m.event === 'table:update' && m.data.tableId === 'stall-1')?.data;
+  check('    테이블에 음식이 놓이고 계산서가 쌓인다', lastTable?.dishes?.length === 2 && lastTable?.total === 10000, `접시 ${lastTable?.dishes?.length}, 합계 ${lastTable?.total}`);
+  const eat = await emit(a, 'table:eat', { tableId: 'stall-1' });
+  check('13. 음식 먹기 (한 입씩 줄어듦)', eat.ok === true && eat.left === eat.max - 1, `${eat.menuId} ${eat.left}/${eat.max}`);
+  await wait(200);
+  check('    다른 사람에게 먹는 모습 전달', received(b, 'player:action', (x) => x.type === 'eat' && x.id === a.socket.id));
+  const payFar = await emit(b, 'bill:pay', { tableId: 'stall-1', mode: 'all' });
+  check('    멀리서는 계산 불가', payFar.ok === false, payFar.message);
+  const pay = await emit(a, 'bill:pay', { tableId: 'stall-1', mode: 'all' });
+  check('14. 계산하기 (내가 쏜다)', pay.ok === true && pay.amount === 10000 && pay.money === (ra.game?.money || 0) - 10000, `${pay.amount}원 결제, 잔액 ${pay.money}`);
+  await wait(200);
+  check('    계산 알림이 모두에게 전달', received(b, 'bill:paid', (x) => x.payer === '안산친구' && x.amount === 10000));
+  const atmFar = await emit(a, 'atm:withdraw', {});
+  check('    ATM 은 광장 ATM 앞에서만', atmFar.ok === false, atmFar.message);
+  b.socket.emit('player:state', { x: -12.3, y: 0, z: -47, ry: 0, anim: 'idle' });
+  await wait(150);
+  const atm = await emit(b, 'atm:withdraw', {});
+  check('15. ATM 에서 돈 찾기', atm.ok === true && atm.amount > 0, `+${atm.amount}원, 잔액 ${atm.money}`);
+  a.socket.emit('snow:throw', { o: [0, 1.5, 0], d: [0, 0.2, -1] });
+  a.socket.emit('snow:hit', { target: b.socket.id });
+  await wait(300);
+  check('16. 눈싸움 (던지기 + 명중 전달)', received(b, 'snow:throw', (x) => x.id === a.socket.id) && received(b, 'snow:hit', (x) => x.target === b.socket.id && x.fromName === '안산친구'));
+  a.socket.emit('player:state', { x: 1, y: 1.2, z: 5, ry: 0, anim: 'jump' });
+  await wait(250);
+  check('17. 점프 동기화', received(b, 'player:state', (s) => s.id === a.socket.id && s.anim === 'jump' && s.y === 1.2));
+
   a.socket.disconnect();
   b.socket.disconnect();
   finish();

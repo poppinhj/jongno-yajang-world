@@ -2,93 +2,14 @@
 // 모든 클라이언트가 같은 배치를 보도록 시드 고정 난수를 사용한다.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { MENU, STALLS, OUTDOOR_TABLES, TABLES, ATM, formatWon } from '../../shared/layout.js';
+
+export { STALLS };
 
 const FONT = '"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
 
-// ------------------------------------------------------------
-// 공통 데이터 (포장마차, 음식, 야외 테이블)
-// ------------------------------------------------------------
-export const FOOD_INFO = {
-  tteokbokki: { name: '떡볶이', line: '떡볶이 한 입! 맵다 맵다~', hot: true },
-  odeng: { name: '어묵꼬치', line: '어묵 국물 후루룩, 속이 풀린다~', hot: true },
-  sundae: { name: '순대', line: '순대에 소금 콕! 맛있다', hot: true },
-  skewer: { name: '닭꼬치', line: '닭꼬치 냠냠, 불맛 최고!', hot: true },
-  soju: { name: '소주', line: '캬~ 소주 한 잔!', hot: false },
-  beer: { name: '생맥주', line: '시원한 생맥주 원샷!', hot: false },
-  pajeon: { name: '해물파전', line: '바삭한 해물파전 한 조각!', hot: true },
-  bungeoppang: { name: '붕어빵', line: '붕어빵은 머리부터 먹는 파!', hot: true },
-  hotteok: { name: '호떡', line: '앗 뜨거! 꿀호떡 최고', hot: true }
-};
-
-export const STALLS = [
-  {
-    id: 'stall-1',
-    name: '종로 할매포차',
-    side: 1,
-    z: 10,
-    color: 0xd8342a,
-    foods: ['tteokbokki', 'odeng', 'sundae'],
-    desc: '종로 3가 골목의 터줏대감. 매콤한 떡볶이와 뜨끈한 어묵 국물로 유명한 집이에요.',
-    menu: [
-      ['떡볶이', '5,000원'],
-      ['어묵꼬치 (2개)', '2,000원'],
-      ['모둠순대', '7,000원'],
-      ['소주', '5,000원']
-    ]
-  },
-  {
-    id: 'stall-2',
-    name: '을지로 꼼장어',
-    side: -1,
-    z: 0,
-    color: 0xe0622a,
-    foods: ['skewer', 'soju', 'pajeon'],
-    desc: '연탄불에 구운 꼼장어와 바삭한 해물파전. 퇴근길 직장인들의 성지.',
-    menu: [
-      ['양념 꼼장어', '15,000원'],
-      ['해물파전', '13,000원'],
-      ['닭꼬치', '3,000원'],
-      ['소주 / 맥주', '5,000원']
-    ]
-  },
-  {
-    id: 'stall-3',
-    name: '청계 닭꼬치',
-    side: 1,
-    z: -14,
-    color: 0xc92a3a,
-    foods: ['skewer', 'beer', 'hotteok'],
-    desc: '숯불 닭꼬치와 시원한 생맥주. 연말에는 줄 서서 먹는 곳이에요.',
-    menu: [
-      ['소금 닭꼬치', '3,000원'],
-      ['양념 닭꼬치', '3,500원'],
-      ['생맥주 500cc', '4,500원'],
-      ['꿀호떡', '1,500원']
-    ]
-  },
-  {
-    id: 'stall-4',
-    name: '겨울 붕어빵',
-    side: -1,
-    z: -26,
-    color: 0xd8342a,
-    foods: ['bungeoppang', 'hotteok', 'odeng'],
-    desc: '겨울에만 열리는 간식 포차. 팥붕 vs 슈붕 논쟁은 여기서 끝내세요.',
-    menu: [
-      ['팥 붕어빵 (3개)', '2,000원'],
-      ['슈크림 붕어빵 (3개)', '2,000원'],
-      ['꿀호떡', '1,500원'],
-      ['어묵 국물', '무료']
-    ]
-  }
-];
-
-const OUTDOOR_TABLES = [
-  { id: 'out-1', x: -4.3, z: 13 },
-  { id: 'out-2', x: 4.3, z: -2.5 },
-  { id: 'out-3', x: -4.3, z: -13 },
-  { id: 'out-4', x: 4.3, z: -29 }
-];
+// 포장마차 / 메뉴 / 테이블 데이터는 shared/layout.js 에서 가져온다. (서버와 공유)
+const FOOD_INFO = MENU;
 
 const SHOP_NAMES = [
   '종로포차', '을지로 노가리', '닭한마리', '빈대떡', '골뱅이', '종로 호프',
@@ -679,6 +600,13 @@ export function createWorld(container, { quality = detectQuality() } = {}) {
       case 'hotteok':
         for (let i = 0; i < 3; i++) mesh(geo.cyl, lambert(0xb8742c, { emissive: 0x2a1404 }), g, { pos: [-0.16 + i * 0.16, 0.03, 0], scale: [0.14, 0.04, 0.14] });
         break;
+      case 'nogari':
+        mesh(geo.cyl, lambert(0xf2f2f2), g, { pos: [0, 0.02, 0], scale: [0.5, 0.03, 0.5] });
+        for (let i = 0; i < 5; i++) {
+          mesh(geo.box, lambert(0xc8a070, { emissive: 0x201408 }), g, { pos: [-0.12 + i * 0.06, 0.05, 0], scale: [0.04, 0.03, 0.3], rot: [0, (i - 2) * 0.15, 0] });
+        }
+        mesh(geo.cyl, lambert(0xfff3b0), g, { pos: [0.16, 0.05, 0.12], scale: [0.1, 0.04, 0.1] });
+        break;
       default:
         mesh(geo.box, lambert(0xffffff), g, { scale: [0.2, 0.2, 0.2] });
     }
@@ -822,7 +750,7 @@ export function createWorld(container, { quality = detectQuality() } = {}) {
     lantern(l2.x, l2.y, l2.z);
 
     // 음식
-    def.foods.forEach((type, k) => {
+    def.display.forEach((type, k) => {
       const fx = -1.45 + k * 1.45;
       const fz = -D / 2 + 0.5;
       const fg = foodMesh(type, group);
@@ -845,7 +773,7 @@ export function createWorld(container, { quality = detectQuality() } = {}) {
       kind: 'stall',
       name: def.name,
       desc: def.desc,
-      menu: def.menu,
+      menu: def.menu.map((id) => [MENU[id].name, formatWon(MENU[id].price)]),
       position: toWorld(group, 0, 0, D / 2 + 0.2),
       center: toWorld(group, 0, 0, 0)
     });
@@ -899,6 +827,26 @@ export function createWorld(container, { quality = detectQuality() } = {}) {
   mesh(geo.cyl, lambert(0x151515), snowman, { pos: [0, 1.64, 0], scale: [0.75, 0.04, 0.75] });
   mesh(geo.box, lambert(0xc0282a), snowman, { pos: [0, 1.05, 0], scale: [0.7, 0.12, 0.7] });
   addCollider(6.4, 7.6, -53.6, -52.4);
+
+  // ---------- 광장 ATM ----------
+  const atmInfo = { kind: 'atm', name: 'ATM', position: new THREE.Vector3(ATM.use.x, 0, ATM.use.z) };
+  {
+    const g = new THREE.Group();
+    g.position.set(ATM.x, 0, ATM.z);
+    g.rotation.y = Math.PI / 2; // +x(광장 쪽)을 바라봄
+    staticRoot.add(g);
+    mesh(geo.box, lambert(0x2b5fb3), g, { pos: [0, 1.1, 0], scale: [1.1, 2.2, 0.8] });
+    mesh(geo.box, lambert(0x1a1a22), g, { pos: [0, 1.35, 0.41], scale: [0.7, 0.45, 0.02] });
+    mesh(geo.box, lambert(0xcfd6e0), g, { pos: [0, 0.95, 0.45], scale: [0.7, 0.08, 0.12] });
+    const sm = new THREE.MeshBasicMaterial({ map: neonTexture('ATM 현금인출', '#4fe3ff'), transparent: true });
+    const sign = mesh(geo.plane, sm, g, { pos: [0, 2.45, 0.41], scale: [1.4, 0.36, 1] });
+    sign.userData.dynamic = true;
+    const scr = new THREE.MeshBasicMaterial({ color: 0x55c8ff });
+    const screen = mesh(geo.plane, scr, g, { pos: [0, 1.35, 0.43], scale: [0.6, 0.36, 1] });
+    screen.userData.dynamic = true;
+    addCollider(ATM.x - 0.45, ATM.x + 0.45, ATM.z - 0.6, ATM.z + 0.6);
+    animated.glows.push(glow(scene, [ATM.x + 0.5, 2.4, ATM.z], 0x4fe3ff, 1.6));
+  }
 
   // 광장 현수막
   {
@@ -1116,6 +1064,15 @@ export function createWorld(container, { quality = detectQuality() } = {}) {
     food.bounceUntil = t + 0.8;
   }
 
+  /** 테이블 위에 올릴 음식(또는 쟁반 위 음식) 모델 */
+  function makeFood(type) {
+    const holder = new THREE.Group();
+    const g = foodMesh(type, holder);
+    holder.remove(g);
+    mergeChildren(g);
+    return g;
+  }
+
   // 카메라와 캐릭터 사이에 포장마차 천막이 있으면 천막을 반투명하게 만들어 시야 확보
   let tentFaded = false;
   function updateTentFade(target, cam) {
@@ -1167,7 +1124,10 @@ export function createWorld(container, { quality = detectQuality() } = {}) {
     moveWithCollision,
     isWalkable,
     bounceFood,
-    updateTentFade
+    updateTentFade,
+    makeFood,
+    atm: atmInfo,
+    tables: TABLES
   };
 }
 

@@ -11,7 +11,15 @@ const FORWARD_EVENTS = [
   'rtc:signal',
   'rtc:mic',
   'rtc:reset',
-  'system:notice'
+  'system:notice',
+  'npc:state',
+  'npc:say',
+  'table:update',
+  'order:event',
+  'bill:paid',
+  'wallet',
+  'snow:throw',
+  'snow:hit'
 ];
 
 export class Network {
@@ -136,7 +144,7 @@ export class Network {
   sendState(state) {
     if (!this.joined || !this.connected) return;
     const now = performance.now();
-    const key = `${state.x},${state.z},${state.ry},${state.anim}`;
+    const key = `${state.x},${state.y},${state.z},${state.ry},${state.anim}`;
     const changed = key !== this.lastSentKey;
     if ((changed && now - this.lastSentAt >= 66) || now - this.lastSentAt >= 1000) {
       this.socket.volatile.emit('player:state', state);
@@ -167,6 +175,21 @@ export class Network {
 
   leaveSeat() {
     if (this.joined) this.socket.emit('seat:leave');
+  }
+
+  /** 응답(ack)이 있는 요청: 주문, 먹기, 계산, ATM 등 */
+  request(event, data = {}, timeoutMs = 6000) {
+    return new Promise((resolve) => {
+      if (!this.joined || !this.socket) return resolve({ ok: false, message: '방에 접속되어 있지 않습니다.' });
+      this.socket.timeout(timeoutMs).emit(event, data, (err, res) => {
+        if (err) resolve({ ok: false, message: '서버 응답이 없습니다. 잠시 후 다시 시도해 주세요.' });
+        else resolve(res);
+      });
+    });
+  }
+
+  send(event, data = {}) {
+    if (this.joined && this.socket?.connected) this.socket.emit(event, data);
   }
 
   signal(to, data) {

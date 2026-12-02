@@ -18,6 +18,8 @@ export default defineConfig(({ mode }) => {
       host: true,
       port: 5173,
       strictPort: true,
+      // client/ 바깥의 shared/layout.js (서버와 공용 데이터) 를 읽을 수 있도록 허용
+      fs: { allow: ['..'] },
       proxy: {
         '/api': { target, changeOrigin: true },
         '/health': { target, changeOrigin: true },

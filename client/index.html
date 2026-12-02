@@ -51,7 +51,7 @@
           현재 주소가 HTTPS 가 아니어서 음성 채팅(마이크)을 사용할 수 없습니다. 이동/채팅은 가능합니다.
           음성까지 쓰려면 https:// 주소로 접속하세요.
         </p>
-        <p class="lobby-help">PC: WASD 이동 · 마우스 드래그 시점 · E 상호작용 · Enter 채팅<br />폰: 왼쪽 조이스틱 이동 · 오른쪽 드래그 시점</p>
+        <p class="lobby-help">PC: WASD 이동 · Space 점프 · 마우스 드래그 시점 · E 상호작용 · T 눈덩이 · Enter 채팅<br />폰: 왼쪽 조이스틱 이동 · 오른쪽 드래그 시점 · 버튼으로 점프/눈싸움</p>
       </div>
     </section>
 
@@ -69,9 +69,12 @@
 
       <!-- 상단 바 -->
       <header id="topbar">
-        <div class="room-badge">
-          <span class="dot"></span>
-          <span>방 <b id="room-label">-</b></span>
+        <div class="top-left">
+          <div class="room-badge">
+            <span class="dot"></span>
+            <span>방 <b id="room-label">-</b></span>
+          </div>
+          <div class="wallet-chip" title="내 지갑">지갑 <b id="wallet-amount">0원</b></div>
         </div>
         <div class="top-buttons">
           <button id="btn-invite" class="chip" type="button">초대 링크</button>
@@ -120,13 +123,32 @@
       </div>
       <div id="look-zone" aria-hidden="true"></div>
 
+      <!-- 착석 시 테이블 바 (주문 / 먹기 / 계산) -->
+      <div id="table-bar" class="hidden">
+        <div class="tb-info">
+          <b id="tb-name">테이블</b>
+          <span id="tb-status"></span>
+        </div>
+        <div class="tb-buttons">
+          <button id="tb-order" class="btn small primary" type="button">주문하기</button>
+          <button id="tb-eat" class="btn small" type="button">먹기 (0)</button>
+          <button id="tb-bill" class="btn small" type="button">계산서</button>
+        </div>
+      </div>
+
       <!-- 행동 버튼 -->
       <div id="action-buttons">
         <button id="btn-interact" class="act-btn main" type="button">상호작용</button>
+        <button id="btn-jump" class="act-btn jump" type="button">점프</button>
         <button id="btn-wave" class="act-btn" type="button">인사</button>
         <button id="btn-cheers" class="act-btn" type="button">건배</button>
+        <button id="btn-dance" class="act-btn" type="button">춤</button>
+        <button id="btn-snow" class="act-btn snow" type="button">눈덩이</button>
         <button id="btn-run" class="act-btn" type="button" aria-pressed="false">달리기</button>
       </div>
+
+      <!-- 눈덩이 맞았을 때 화면 효과 -->
+      <div id="hit-flash"></div>
 
       <!-- 소리 재생 허용 (모바일 자동재생 차단 대응) -->
       <button id="btn-audio-unlock" class="hidden" type="button">🔈 친구 목소리 듣기 (터치)</button>
