@@ -1,0 +1,20 @@
+# 종로 야장 월드 - systemd 서비스 (Ubuntu VPS 상시 실행용)
+# 설치: sudo cp deploy/jongno-yajang.service /etc/systemd/system/
+#       sudo systemctl daemon-reload && sudo systemctl enable --now jongno-yajang
+# 로그: journalctl -u jongno-yajang -f
+[Unit]
+Description=Jongno Yajang World (Node.js + Socket.IO)
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+WorkingDirectory=/opt/jongno-yajang-world
+EnvironmentFile=/opt/jongno-yajang-world/.env
+ExecStart=/usr/bin/node server/index.js
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target

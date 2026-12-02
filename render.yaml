@@ -1,0 +1,24 @@
+# Render.com Blueprint - 저장소를 Render 에 연결하면 자동으로 웹 서비스가 생성됩니다.
+# Render 는 https:// 주소와 WebSocket(wss) 을 기본 제공하므로 음성 채팅(마이크)도 바로 동작합니다.
+services:
+  - type: web
+    name: jongno-yajang-world
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: MAX_PLAYERS
+        value: 3
+      - key: FORCE_HTTPS
+        value: "true"
+      # 서로 다른 통신망(LTE/5G)에서 음성이 안 될 때 Render 대시보드에서 TURN 값을 추가하세요.
+      - key: TURN_URLS
+        sync: false
+      - key: TURN_USERNAME
+        sync: false
+      - key: TURN_CREDENTIAL
+        sync: false
